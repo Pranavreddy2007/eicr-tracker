@@ -1,15 +1,18 @@
 import type { Metadata, Viewport } from 'next';
+import '@fontsource-variable/plus-jakarta-sans';
+import '@fontsource-variable/dm-sans';
+import '@fontsource-variable/jetbrains-mono';
 import RegisterSW from '@/components/RegisterSW';
 import './globals.css';
 
 export const metadata: Metadata = {
   title: 'EICR Tracker',
-  description: 'Track EICR certificates and expiry dates across your properties.',
+  description: 'Keep track of EICR expiry dates and certificates across your rental properties.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     title: 'EICR',
-    statusBarStyle: 'black-translucent',
+    statusBarStyle: 'default',
   },
   icons: {
     icon: [
@@ -25,8 +28,8 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: '#0b0f14',
-  colorScheme: 'dark',
+  themeColor: '#ffffff',
+  colorScheme: 'light',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
