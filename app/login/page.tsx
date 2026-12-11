@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import Logo from '@/components/Logo';
@@ -83,7 +84,7 @@ export default function LoginPage() {
 
             <form className="panel signin" onSubmit={onSubmit}>
               <h2>Sign in</h2>
-              <p className="sub">Use the email and password you were given.</p>
+              <p className="sub">Welcome back. Sign in with your email and password.</p>
 
               {error && <div className="notice error" role="alert">{error}</div>}
 
@@ -114,7 +115,11 @@ export default function LoginPage() {
                 {busy ? 'Signing in…' : 'Sign in'}
               </button>
               <p className="small-print">
-                On a phone? After you sign in, add this page to your home screen to open it like an app.
+                New here? <Link href="/signup">Create an account</Link> with your invite code.
+              </p>
+              <p className="small-print">
+                On an iPhone? After you sign in, tap Share, then Add to Home Screen, to use it like an app and get
+                notifications.
               </p>
             </form>
           </div>
