@@ -8,6 +8,7 @@ import { daysLabel, daysUntil, formatDate, statusFor, todayISO } from '@/lib/dat
 import { parseImport, toCSV } from '@/lib/csv';
 import PropertyForm from './PropertyForm';
 import Logo from './Logo';
+import RemindersPanel from './RemindersPanel';
 
 type Props = {
   userId: string;
@@ -272,6 +273,8 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
             </section>
           )}
 
+          <RemindersPanel email={email} />
+
           {count === 0 ? (
             <div className="empty">
               <h2>No properties yet</h2>
@@ -354,11 +357,6 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
             </div>
           )}
 
-          {count > 0 && (
-            <p className="dash-foot">
-              Reminder emails go out 60, 30 and 7 days before each expiry date, and on the day itself.
-            </p>
-          )}
         </div>
       </main>
 
