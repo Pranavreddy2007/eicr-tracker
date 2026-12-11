@@ -1,0 +1,112 @@
+-- =====================================================================
+-- EICR Tracker - database schema
+-- Run this whole file ONE time in Supabase: SQL Editor -> New query -> Run.
+-- It is safe to run again (it uses "if not exists" / "or replace").
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------------
+-- 1. Properties table (one row = one property and its current EICR)
+-- ---------------------------------------------------------------------
+create table if not exists public.properties (
+  id               uuid primary key default gen_random_uuid(),
+  user_id          uuid not null default auth.uid()
+                     references auth.users (id) on delete cascade,
+  name             text not null check (char_length(name) between 1 and 200),
+  address          text,
+  notes            text,
+  issue_date       date,
+  expiry_date      date,
+  certificate_url  text,          -- Google Drive / Dropbox link
+  certificate_path text,          -- path of an uploaded PDF in Storage
+  created_at       timestamptz not null default now(),
+  updated_at       timestamptz not null default now()
+);
+
+create index if not exists properties_user_expiry_idx
+  on public.properties (user_id, expiry_date);
+
+-- Expiry = issue date + 5 years when no expiry date is given.
+-- Also keeps updated_at current.
+create or replace function public.properties_before_write()
+returns trigger
+language plpgsql
+as $$
+begin
+  if new.issue_date is not null and new.expiry_date is null then
+    new.expiry_date := (new.issue_date + interval '5 years')::date;
+  end if;
+  new.updated_at := now();
+  return new;
+end;
+$$;
+
+drop trigger if exists properties_before_write on public.properties;
+create trigger properties_before_write
+  before insert or update on public.properties
+  for each row execute function public.properties_before_write();
+
+-- Row Level Security: a signed-in user sees and changes only their own rows.
+alter table public.properties enable row level security;
+
+drop policy if exists "properties_select_own" on public.properties;
+create policy "properties_select_own" on public.properties
+  for select to authenticated using (auth.uid() = user_id);
+
+drop policy if exists "properties_insert_own" on public.properties;
+create policy "properties_insert_own" on public.properties
+  for insert to authenticated with check (auth.uid() = user_id);
+
+drop policy if exists "properties_update_own" on public.properties;
+create policy "properties_update_own" on public.properties
+  for update to authenticated
+  using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+drop policy if exists "properties_delete_own" on public.properties;
+create policy "properties_delete_own" on public.properties
+  for delete to authenticated using (auth.uid() = user_id);
+
+-- ---------------------------------------------------------------------
+-- 2. Reminder log (stops the same reminder from being sent twice)
+--    Only the server (service role key) uses this table, so it has
+--    RLS on and no policies.
+-- ---------------------------------------------------------------------
+create table if not exists public.reminder_log (
+  id          bigint generated always as identity primary key,
+  property_id uuid not null references public.properties (id) on delete cascade,
+  expiry_date date not null,
+  threshold   int  not null,   -- 60, 30, 7, or 0 (= expired)
+  sent_at     timestamptz not null default now(),
+  unique (property_id, expiry_date, threshold)
+);
+
+alter table public.reminder_log enable row level security;
+
+-- ---------------------------------------------------------------------
+-- 3. Private storage bucket for certificate PDFs (max 10 MB, PDF only)
+--    Files are stored as  <user_id>/<property_id>/<file>.pdf
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('certificates', 'certificates', false, 10485760, array['application/pdf'])
+on conflict (id) do nothing;
+
+drop policy if exists "certs_select_own" on storage.objects;
+create policy "certs_select_own" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'certificates' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "certs_insert_own" on storage.objects;
+create policy "certs_insert_own" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'certificates' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "certs_update_own" on storage.objects;
+create policy "certs_update_own" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'certificates' and (storage.foldername(name))[1] = auth.uid()::text);
+
+drop policy if exists "certs_delete_own" on storage.objects;
+create policy "certs_delete_own" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'certificates' and (storage.foldername(name))[1] = auth.uid()::text);
