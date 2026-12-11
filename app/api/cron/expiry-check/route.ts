@@ -53,33 +53,33 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
 
   const rows = items
     .map((i) => {
-      const colour = i.days < 0 ? '#dc2626' : '#d97706';
+      const colour = i.days <= 0 ? '#991B1B' : '#9A3412';
       const link = i.link
-        ? `<a href="${escapeHtml(i.link)}" style="color:#2563eb">Open certificate</a>`
+        ? `<a href="${escapeHtml(i.link)}" style="color:#0F3D3E">Open certificate</a>`
         : '<span style="color:#6b7280">No certificate link</span>';
       return `
         <tr>
-          <td style="padding:12px;border-bottom:1px solid #e5e7eb">
+          <td style="padding:12px;border-bottom:1px solid #E4E2DC">
             <strong>${escapeHtml(i.name)}</strong><br/>
             <span style="color:#6b7280;white-space:pre-line">${escapeHtml(i.address ?? '')}</span>
           </td>
-          <td style="padding:12px;border-bottom:1px solid #e5e7eb;white-space:nowrap">
+          <td style="padding:12px;border-bottom:1px solid #E4E2DC;white-space:nowrap">
             ${formatDate(i.expiry_date)}<br/>
             <strong style="color:${colour}">${daysLabel(i.days)}</strong><br/>
             <span style="color:#6b7280;font-size:12px">${levelText(i.level)}</span>
           </td>
-          <td style="padding:12px;border-bottom:1px solid #e5e7eb">${link}</td>
+          <td style="padding:12px;border-bottom:1px solid #E4E2DC">${link}</td>
         </tr>`;
     })
     .join('');
 
   const html = `
-    <div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#111827">
-      <h2 style="margin:0 0 8px">EICR expiry reminder</h2>
-      <p style="margin:0 0 16px;color:#374151">These certificates need attention:</p>
+    <div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#18191B">
+      <h2 style="margin:0 0 8px;color:#0F3D3E">EICR expiry reminder</h2>
+      <p style="margin:0 0 16px;color:#374151">These properties need a new electrical inspection soon:</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px">
         <thead>
-          <tr style="text-align:left;background:#f3f4f6">
+          <tr style="text-align:left;background:#F1EFEA">
             <th style="padding:10px 12px">Property</th>
             <th style="padding:10px 12px">Expiry</th>
             <th style="padding:10px 12px">Certificate</th>
@@ -87,7 +87,7 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
         </thead>
         <tbody>${rows}</tbody>
       </table>
-      ${appUrl ? `<p style="margin-top:20px"><a href="${escapeHtml(appUrl)}" style="color:#2563eb">Open EICR Tracker</a></p>` : ''}
+      ${appUrl ? `<p style="margin-top:20px"><a href="${escapeHtml(appUrl)}" style="color:#0F3D3E">Open EICR Tracker</a></p>` : ''}
       <p style="margin-top:20px;color:#9ca3af;font-size:12px">Uploaded PDF links in this email stop working after 7 days.</p>
     </div>`;
 
