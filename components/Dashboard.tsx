@@ -7,6 +7,7 @@ import type { Property, Status } from '@/lib/types';
 import { daysLabel, daysUntil, formatDate, statusFor, todayISO } from '@/lib/dates';
 import { parseImport, toCSV } from '@/lib/csv';
 import PropertyForm from './PropertyForm';
+import Logo from './Logo';
 
 type Props = {
   userId: string;
@@ -19,8 +20,19 @@ const STATUS_TEXT: Record<Status, string> = {
   valid: 'Valid',
   due: 'Due soon',
   expired: 'Expired',
-  none: 'No EICR',
+  none: 'No report yet',
 };
+
+/** Short, friendly time-left text. Exact days near the deadline, months and years further out. */
+function timeLeft(days: number): string {
+  if (days < 90) return daysLabel(days);
+  const years = Math.floor(days / 365);
+  const months = Math.floor((days - years * 365) / 30.44);
+  const parts: string[] = [];
+  if (years) parts.push(`${years} ${years === 1 ? 'year' : 'years'}`);
+  if (months) parts.push(`${months} ${months === 1 ? 'month' : 'months'}`);
+  return `${parts.join(' ')} left`;
+}
 
 function sortByExpiry(a: Property, b: Property): number {
   if (a.expiry_date && b.expiry_date) {
@@ -51,7 +63,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
       .select('*')
       .order('expiry_date', { ascending: true, nullsFirst: false });
     if (error) {
-      setError(`Could not load data: ${error.message}`);
+      setError(`We could not load your properties: ${error.message}`);
       return;
     }
     setError(null);
@@ -122,7 +134,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
     const text = await file.text();
     const { rows, errors } = parseImport(text);
     if (errors.length && rows.length === 0) {
-      setError(`Import stopped. No rows were changed.\n${errors.slice(0, 8).join('\n')}`);
+      setError(`Nothing was imported.\n${errors.slice(0, 8).join('\n')}`);
       return;
     }
     const withId = rows.filter((r) => r.id);
@@ -148,7 +160,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
       if (errors.length) setError(`Some rows were skipped:\n${errors.slice(0, 8).join('\n')}`);
       flash(`Imported ${rows.length} row(s).`);
     } catch (e) {
-      setError(`Import failed: ${(e as Error).message}`);
+      setError(`The import did not finish: ${(e as Error).message}`);
     } finally {
       setBusy(false);
     }
@@ -160,47 +172,59 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
     router.refresh();
   }
 
+  const count = items.length;
+
   return (
-    <main className="shell">
-      <header className="topbar">
-        <div>
-          <h1>EICR Tracker</h1>
-          <div className="sub">
-            {items.length} {items.length === 1 ? 'property' : 'properties'} · sorted by expiry
-          </div>
+    <>
+      <header className="topnav">
+        <div className="container">
+          <Logo />
+          <nav className="nav-links" aria-label="Account">
+            <button className="btn ghost small" onClick={exportCsv} disabled={count === 0}>
+              Export CSV
+            </button>
+            <button className="btn ghost small" onClick={() => importRef.current?.click()} disabled={busy}>
+              Import CSV
+            </button>
+            <span className="divider" aria-hidden="true" />
+            <button className="btn ghost small" onClick={signOut} title={email}>
+              Sign out
+            </button>
+          </nav>
+          <button
+            className="btn small nav-menu-btn"
+            aria-expanded={menuOpen}
+            aria-controls="nav-sheet"
+            onClick={() => setMenuOpen((v) => !v)}
+          >
+            {menuOpen ? 'Close' : 'Menu'}
+          </button>
         </div>
-        <button
-          className="btn icon"
-          aria-label="Menu"
-          aria-expanded={menuOpen}
-          onClick={() => setMenuOpen((v) => !v)}
-        >
-          ⋯
-        </button>
+        {menuOpen && (
+          <div className="nav-sheet" id="nav-sheet">
+            <div className="who">Signed in as {email}</div>
+            <button className="btn ghost block" onClick={exportCsv} disabled={count === 0}>
+              Export CSV backup
+            </button>
+            <button className="btn ghost block" onClick={() => importRef.current?.click()} disabled={busy}>
+              Import from CSV
+            </button>
+            <button className="btn ghost block" onClick={() => { setMenuOpen(false); reload(); }}>
+              Refresh list
+            </button>
+            <button className="btn ghost block" onClick={signOut}>
+              Sign out
+            </button>
+          </div>
+        )}
       </header>
 
-      {menuOpen && (
-        <div className="menu">
-          <div className="who">Signed in as {email}</div>
-          <button className="btn block" onClick={exportCsv} disabled={items.length === 0}>
-            ⬇︎ Export CSV backup
-          </button>
-          <button className="btn block" onClick={() => importRef.current?.click()} disabled={busy}>
-            ⬆︎ Import CSV
-          </button>
-          <button className="btn block" onClick={() => { setMenuOpen(false); reload(); }}>
-            ↻ Refresh
-          </button>
-          <button className="btn ghost block" onClick={signOut}>
-            Sign out
-          </button>
-        </div>
-      )}
       <input
         ref={importRef}
         type="file"
         accept=".csv,text/csv"
         className="sr-only"
+        tabIndex={-1}
         onChange={(e) => {
           const f = e.target.files?.[0];
           e.target.value = '';
@@ -208,90 +232,141 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
         }}
       />
 
-      {error && <div className="banner error">{error}</div>}
-      {notice && <div className="banner ok">{notice}</div>}
+      <main className="dash">
+        <div className="container">
+          <div className="dash-head">
+            <div>
+              <h1>Your properties</h1>
+              <p>
+                {count === 0
+                  ? 'Add a property to start tracking its EICR.'
+                  : `${count} ${count === 1 ? 'property' : 'properties'}, soonest expiry first.`}
+              </p>
+            </div>
+            <button className="btn primary" onClick={() => setEditing('new')} disabled={busy}>
+              Add property
+            </button>
+          </div>
 
-      <section className="summary" aria-label="Summary">
-        <div className="chip red">
-          <strong>{counts.expired}</strong>
-          <span>Expired</span>
-        </div>
-        <div className="chip amber">
-          <strong>{counts.due}</strong>
-          <span>Due ≤ 60 days</span>
-        </div>
-        <div className="chip green">
-          <strong>{counts.valid}</strong>
-          <span>Valid</span>
-        </div>
-      </section>
+          {error && <div className="notice error" role="alert">{error}</div>}
+          {notice && <div className="notice ok" role="status">{notice}</div>}
 
-      {sorted.length === 0 ? (
-        <div className="empty">
-          <p>No properties yet.</p>
-          <p>Tap “Add property” to add your first EICR.</p>
-        </div>
-      ) : (
-        <div className="list">
-          {sorted.map((p) => {
-            const status = statusFor(p.expiry_date, today);
-            const days = p.expiry_date ? daysUntil(p.expiry_date, today) : null;
-            const pdfUrl = p.certificate_path ? signedUrls[p.certificate_path] : undefined;
-            return (
-              <article key={p.id} className={`card ${status}`}>
-                <div className="card-head">
-                  <div>
-                    <h2>{p.name}</h2>
-                    {p.address && <div className="addr">{p.address}</div>}
-                  </div>
-                  <span className={`pill ${status}`}>{STATUS_TEXT[status]}</span>
+          {count > 0 && (
+            <section className="summary" aria-label="Summary">
+              <div>
+                <div className="num">{counts.expired}</div>
+                <div className="lbl"><span className="dot expired" />Expired</div>
+              </div>
+              <div>
+                <div className="num">{counts.due}</div>
+                <div className="lbl">
+                  <span className="dot due" />
+                  <span className="lbl-long">Due within 60 days</span>
+                  <span className="lbl-short">Due soon</span>
                 </div>
+              </div>
+              <div>
+                <div className="num">{counts.valid}</div>
+                <div className="lbl"><span className="dot valid" />Valid</div>
+              </div>
+            </section>
+          )}
 
-                <div className="meta">
-                  <span>
-                    Issued <b>{formatDate(p.issue_date)}</b>
-                  </span>
-                  <span>
-                    Expires <b>{formatDate(p.expiry_date)}</b>
-                  </span>
-                  {days !== null && <span className={`days ${status}`}>{daysLabel(days)}</span>}
-                </div>
+          {count === 0 ? (
+            <div className="empty">
+              <h2>No properties yet</h2>
+              <p>
+                Add each rental with the date on its latest EICR. We work out the expiry and email you before it is due.
+              </p>
+              <button className="btn primary" onClick={() => setEditing('new')}>
+                Add your first property
+              </button>
+            </div>
+          ) : (
+            <div className="table" role="table" aria-label="Properties">
+              <div className="thead" role="row">
+                <span role="columnheader">Property</span>
+                <span role="columnheader">Inspected</span>
+                <span role="columnheader">Expires</span>
+                <span role="columnheader">Status</span>
+                <span role="columnheader">Certificate</span>
+                <span role="columnheader"><span className="sr-only">Actions</span></span>
+              </div>
 
-                {p.notes && <p className="notes">{p.notes}</p>}
+              {sorted.map((p) => {
+                const status = statusFor(p.expiry_date, today);
+                const days = p.expiry_date ? daysUntil(p.expiry_date, today) : null;
+                const pdfUrl = p.certificate_path ? signedUrls[p.certificate_path] : undefined;
+                return (
+                  <article key={p.id} className="trow" role="row">
+                    <div className="c-prop" role="cell">
+                      <div className="p-name">{p.name}</div>
+                      {p.address && <div className="p-addr">{p.address}</div>}
+                      {p.notes && <div className="p-note">{p.notes}</div>}
+                    </div>
 
-                <div className="actions">
-                  {p.certificate_url && (
-                    <a className="btn small" href={p.certificate_url} target="_blank" rel="noopener noreferrer">
-                      🔗 Certificate link
-                    </a>
-                  )}
-                  {p.certificate_path && (
-                    <a
-                      className="btn small"
-                      href={pdfUrl ?? '#'}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-disabled={!pdfUrl}
-                      onClick={(e) => {
-                        if (!pdfUrl) e.preventDefault();
-                      }}
-                    >
-                      📄 {pdfUrl ? 'View PDF' : 'Loading PDF…'}
-                    </a>
-                  )}
-                  <button className="btn small" onClick={() => setEditing(p)}>
-                    ✎ Edit
-                  </button>
-                </div>
-              </article>
-            );
-          })}
+                    <div className="c-issued" role="cell">
+                      <span className="cell-label">Inspected</span>
+                      <span className="date">{formatDate(p.issue_date)}</span>
+                    </div>
+
+                    <div className="c-expires" role="cell">
+                      <span className="cell-label">Expires</span>
+                      <span className="date">{formatDate(p.expiry_date)}</span>
+                      {days !== null && <span className={`days ${status}`}>{timeLeft(days)}</span>}
+                    </div>
+
+                    <div className="c-status" role="cell">
+                      <span className={`badge ${status}`}>{STATUS_TEXT[status]}</span>
+                    </div>
+
+                    <div className="c-cert" role="cell">
+                      {p.certificate_url && (
+                        <a className="cert-link" href={p.certificate_url} target="_blank" rel="noopener noreferrer">
+                          Open link
+                        </a>
+                      )}
+                      {p.certificate_path && (
+                        <a
+                          className="cert-link"
+                          href={pdfUrl ?? '#'}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          aria-disabled={!pdfUrl}
+                          onClick={(e) => {
+                            if (!pdfUrl) e.preventDefault();
+                          }}
+                        >
+                          {pdfUrl ? 'View PDF' : 'Loading PDF…'}
+                        </a>
+                      )}
+                      {!p.certificate_url && !p.certificate_path && <span className="cert-none">None added</span>}
+                    </div>
+
+                    <div className="c-actions" role="cell">
+                      <button className="btn small" onClick={() => setEditing(p)} aria-label={`Edit ${p.name}`}>
+                        Edit
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {count > 0 && (
+            <p className="dash-foot">
+              Reminder emails go out 60, 30 and 7 days before each expiry date, and on the day itself.
+            </p>
+          )}
         </div>
-      )}
+      </main>
 
-      <button className="btn primary fab" onClick={() => setEditing('new')} disabled={busy}>
-        + Add property
-      </button>
+      <div className="mobile-bar">
+        <button className="btn primary" onClick={() => setEditing('new')} disabled={busy}>
+          Add property
+        </button>
+      </div>
 
       {editing && (
         <PropertyForm
@@ -306,6 +381,6 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
           }}
         />
       )}
-    </main>
+    </>
   );
 }

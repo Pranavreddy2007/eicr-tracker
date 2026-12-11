@@ -77,11 +77,11 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
     setError(null);
 
     const trimmedUrl = url.trim();
-    if (!name.trim()) return setError('Please enter a property name.');
+    if (!name.trim()) return setError('Please give the property a name.');
     if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
       return setError('The certificate link must start with https://');
     }
-    if (issue && expiry && expiry < issue) return setError('The expiry date is before the issue date.');
+    if (issue && expiry && expiry < issue) return setError('The due date cannot be before the inspection date.');
 
     setSaving(true);
     const id = initial?.id ?? crypto.randomUUID();
@@ -110,7 +110,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
         const { error: upErr } = await supabase.storage
           .from('certificates')
           .upload(path, file, { contentType: 'application/pdf', upsert: false });
-        if (upErr) throw new Error(`The details were saved, but the PDF upload failed: ${upErr.message}`);
+        if (upErr) throw new Error(`The details were saved, but the PDF did not upload: ${upErr.message}`);
         const { error } = await supabase.from('properties').update({ certificate_path: path }).eq('id', id);
         if (error) throw error;
         if (oldPath) await supabase.storage.from('certificates').remove([oldPath]);
@@ -147,119 +147,149 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
   return (
     <div
       className="overlay"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="form-title"
       onClick={(e) => {
         if (e.target === e.currentTarget && !saving) onClose();
       }}
     >
-      <form className="sheet" onSubmit={save}>
-        <h2 id="form-title">{isNew ? 'Add property' : 'Edit property'}</h2>
-
-        {error && <div className="banner error">{error}</div>}
-
-        <div className="field">
-          <label htmlFor="name">Property name *</label>
-          <input id="name" type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Flat 2, Oak House" />
+      <form className="dialog" onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="form-title">
+        <div className="dialog-head">
+          <h2 id="form-title">{isNew ? 'Add a property' : 'Edit property'}</h2>
+          <p>{isNew ? 'Enter the details from the latest EICR.' : 'Update the details or upload a new report.'}</p>
         </div>
 
-        <div className="field">
-          <label htmlFor="address">Address</label>
-          <textarea id="address" rows={2} value={address} onChange={(e) => setAddress(e.target.value)} />
-        </div>
+        <div className="dialog-body">
+          {error && <div className="notice error" role="alert">{error}</div>}
 
-        <div className="row">
           <div className="field">
-            <label htmlFor="issue">Issue date</label>
-            <input id="issue" type="date" value={issue} onChange={(e) => onIssueChange(e.target.value)} />
-          </div>
-          <div className="field">
-            <label htmlFor="expiry">Expiry date</label>
+            <label htmlFor="name">Property name</label>
             <input
-              id="expiry"
-              type="date"
-              value={expiry}
-              disabled={!manualExpiry}
-              onChange={(e) => setExpiry(e.target.value)}
+              id="name"
+              type="text"
+              required
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="For example, Flat 2, Oak House"
             />
           </div>
-        </div>
-        <label className="check">
-          <input type="checkbox" checked={manualExpiry} onChange={(e) => onManualToggle(e.target.checked)} />
-          Set the expiry date manually (default: issue date + 5 years)
-        </label>
 
-        <div className="field" style={{ marginTop: 12 }}>
-          <label htmlFor="url">Certificate link (Google Drive, Dropbox…)</label>
-          <input
-            id="url"
-            type="url"
-            inputMode="url"
-            placeholder="https://"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-          />
-        </div>
+          <div className="field">
+            <label htmlFor="address">
+              Address and postcode <span className="opt">(optional)</span>
+            </label>
+            <textarea id="address" rows={2} value={address} onChange={(e) => setAddress(e.target.value)} />
+          </div>
 
-        <div className="field">
-          <label htmlFor="pdf">Certificate PDF (optional, max 10 MB)</label>
-          <div className="file-box">
-            {initial?.certificate_path && !removePdf && !file && (
-              <div className="row">
-                {pdfUrl ? (
-                  <a className="btn small" href={pdfUrl} target="_blank" rel="noopener noreferrer">
-                    📄 View current PDF
-                  </a>
-                ) : (
-                  <span className="hint">A PDF is stored.</span>
-                )}
-                <button type="button" className="btn small danger" onClick={() => setRemovePdf(true)}>
-                  Remove PDF
-                </button>
+          <div className="dialog-section">
+            <h3>Inspection dates</h3>
+            <div className="two-col">
+              <div className="field">
+                <label htmlFor="issue">Date of inspection</label>
+                <input id="issue" type="date" value={issue} onChange={(e) => onIssueChange(e.target.value)} />
               </div>
-            )}
-            {removePdf && (
-              <div className="hint">
-                The stored PDF will be removed when you save.{' '}
-                <button type="button" className="btn small ghost" onClick={() => setRemovePdf(false)}>
-                  Undo
-                </button>
+              <div className="field">
+                <label htmlFor="expiry">Next inspection due</label>
+                <input
+                  id="expiry"
+                  type="date"
+                  value={expiry}
+                  disabled={!manualExpiry}
+                  onChange={(e) => setExpiry(e.target.value)}
+                />
               </div>
-            )}
-            <input
-              id="pdf"
-              type="file"
-              accept="application/pdf,.pdf"
-              onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
-            />
-            {file && <div className="hint">New file: {file.name}</div>}
+            </div>
+            <label className="check">
+              <input type="checkbox" checked={manualExpiry} onChange={(e) => onManualToggle(e.target.checked)} />
+              <span>
+                Set the due date myself. Leave this off to use five years from the inspection, which is the usual
+                period for rented homes.
+              </span>
+            </label>
+          </div>
+
+          <div className="dialog-section">
+            <h3>Certificate</h3>
+            <div className="field">
+              <label htmlFor="url">
+                Link to the report <span className="opt">(optional)</span>
+              </label>
+              <input
+                id="url"
+                type="url"
+                inputMode="url"
+                placeholder="https://drive.google.com/…"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+              />
+              <p className="hint">A Google Drive, Dropbox or OneDrive link to the PDF.</p>
+            </div>
+
+            <div className="field">
+              <label htmlFor="pdf">
+                Or upload the PDF <span className="opt">(up to 10 MB)</span>
+              </label>
+              {initial?.certificate_path && !removePdf && !file && (
+                <div className="file-row">
+                  <span className="name">A PDF is saved for this property</span>
+                  <span style={{ display: 'flex', gap: 14 }}>
+                    {pdfUrl && (
+                      <a className="cert-link" href={pdfUrl} target="_blank" rel="noopener noreferrer">
+                        View
+                      </a>
+                    )}
+                    <button type="button" className="text-btn" style={{ color: 'var(--bad-text)' }} onClick={() => setRemovePdf(true)}>
+                      Remove
+                    </button>
+                  </span>
+                </div>
+              )}
+              {removePdf && (
+                <div className="file-row">
+                  <span className="name">The saved PDF will be removed when you save.</span>
+                  <button type="button" className="text-btn" onClick={() => setRemovePdf(false)}>
+                    Undo
+                  </button>
+                </div>
+              )}
+              <input
+                id="pdf"
+                className="file-input"
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
+              />
+              {file && <p className="hint">Ready to upload: {file.name}</p>}
+            </div>
+          </div>
+
+          <div className="dialog-section">
+            <div className="field">
+              <label htmlFor="notes">
+                Notes <span className="opt">(optional)</span>
+              </label>
+              <textarea
+                id="notes"
+                rows={3}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Electrician, any C2 items to fix, tenant access…"
+              />
+            </div>
           </div>
         </div>
 
-        <div className="field">
-          <label htmlFor="notes">Notes</label>
-          <textarea
-            id="notes"
-            rows={3}
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Electrician, C2 items, tenant access…"
-          />
-        </div>
-
-        <div className="sheet-actions">
-          <button className="btn primary block" type="submit" disabled={saving}>
-            {saving ? 'Saving…' : 'Save'}
-          </button>
-          <button className="btn block" type="button" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
+        <div className="dialog-foot">
           {!isNew && (
-            <button className="btn danger block" type="button" onClick={remove} disabled={saving}>
-              Delete property
+            <button className="btn danger" type="button" onClick={remove} disabled={saving}>
+              Delete
             </button>
           )}
+          <span className="spacer" />
+          <button className="btn" type="button" onClick={onClose} disabled={saving}>
+            Cancel
+          </button>
+          <button className="btn primary" type="submit" disabled={saving}>
+            {saving ? 'Saving…' : isNew ? 'Add property' : 'Save changes'}
+          </button>
         </div>
       </form>
     </div>
