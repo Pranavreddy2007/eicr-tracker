@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { addDays, daysLabel, daysUntil, formatDate, todayISO } from '@/lib/dates';
+import { pushConfigured, sendPush } from '@/lib/push';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -9,6 +10,8 @@ export const runtime = 'nodejs';
  * Daily check, started by Vercel Cron (see vercel.json).
  *
  * Reminder levels: 60 days, 30 days, 7 days, and "expired" (0).
+ * Each account gets its own reminders: one email to the account's email address,
+ * and one push notification to each of its devices.
  * Each property gets each level ONE time per expiry date (see table reminder_log).
  * If a daily run is missed, the next run still sends the reminder, because the
  * check is "days left <= level", not "days left == level".
@@ -22,6 +25,7 @@ const LEVELS = [0, 7, 30, 60]; // smallest first
 
 type Row = {
   id: string;
+  user_id: string;
   name: string;
   address: string | null;
   expiry_date: string;
@@ -103,6 +107,38 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
   return { subject, html, text: `EICR expiry reminder\n\n${text}\n` };
 }
 
+function pushText(items: Item[]): { title: string; body: string } {
+  if (items.length === 1) {
+    const i = items[0];
+    const when = i.days < 0 ? `expired ${-i.days} days ago` : i.days === 0 ? 'expires today' : `expires in ${i.days} days`;
+    return { title: 'EICR reminder', body: `${i.name}: the EICR ${when}.` };
+  }
+  const expired = items.filter((i) => i.days <= 0).length;
+  const lead = expired ? `${expired} expired, ` : '';
+  return {
+    title: 'EICR reminders',
+    body: `${items.length} properties need attention (${lead}soonest: ${items[0].name}).`,
+  };
+}
+
+async function sendEmail(to: string, email: { subject: string; html: string; text: string }): Promise<string | null> {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return 'RESEND_API_KEY is not set';
+  const res = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: process.env.RESEND_FROM || 'EICR Tracker <onboarding@resend.dev>',
+      to: [to],
+      subject: email.subject,
+      html: email.html,
+      text: email.text,
+    }),
+  });
+  if (res.ok) return null;
+  return `Resend ${res.status}: ${(await res.text()).slice(0, 300)}`;
+}
+
 export async function GET(request: NextRequest) {
   const secret = process.env.CRON_SECRET;
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
@@ -115,7 +151,7 @@ export async function GET(request: NextRequest) {
 
   const { data: props, error } = await supabase
     .from('properties')
-    .select('id, name, address, expiry_date, certificate_url, certificate_path')
+    .select('id, user_id, name, address, expiry_date, certificate_url, certificate_path')
     .not('expiry_date', 'is', null)
     .lte('expiry_date', addDays(today, Math.max(...LEVELS)));
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -131,7 +167,8 @@ export async function GET(request: NextRequest) {
 
   const sentKeys = new Set((logs ?? []).map((l) => `${l.property_id}|${l.expiry_date}|${l.threshold}`));
 
-  const items: Item[] = [];
+  // Group the reminders that are due by account.
+  const byUser = new Map<string, Item[]>();
   for (const r of rows) {
     const days = daysUntil(r.expiry_date, today);
     const level = levelFor(days);
@@ -145,57 +182,69 @@ export async function GET(request: NextRequest) {
         .createSignedUrl(r.certificate_path, 60 * 60 * 24 * 7);
       link = data?.signedUrl ?? null;
     }
-    items.push({ ...r, days, level, link });
+    const list = byUser.get(r.user_id) ?? [];
+    list.push({ ...r, days, level, link });
+    byUser.set(r.user_id, list);
   }
 
-  items.sort((a, b) => a.days - b.days);
+  if (byUser.size === 0) return NextResponse.json({ today, sent: 0, message: 'All reminders already sent.' });
 
-  if (items.length === 0) return NextResponse.json({ today, sent: 0, message: 'All reminders already sent.' });
+  const appUrl = process.env.APP_URL;
+  const results: Record<string, unknown>[] = [];
 
-  const email = buildEmail(items, process.env.APP_URL);
+  for (const [userId, items] of byUser) {
+    items.sort((a, b) => a.days - b.days);
 
-  if (preview) {
-    return NextResponse.json({
-      today,
-      preview: true,
-      subject: email.subject,
-      items: items.map(({ name, expiry_date, days, level }) => ({ name, expiry_date, days, level })),
+    const { data: userData } = await supabase.auth.admin.getUserById(userId);
+    const to = userData?.user?.email ?? null;
+    const email = buildEmail(items, appUrl);
+    const summary = items.map(({ name, expiry_date, days, level }) => ({ name, expiry_date, days, level }));
+
+    const { data: subs } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, p256dh, auth')
+      .eq('user_id', userId);
+
+    if (preview) {
+      results.push({ to, devices: subs?.length ?? 0, subject: email.subject, items: summary });
+      continue;
+    }
+
+    // Email
+    const emailError = to ? await sendEmail(to, email) : 'account has no email address';
+
+    // Push
+    let pushSent = 0;
+    let pushErrors: string[] = [];
+    if (subs?.length && pushConfigured()) {
+      const t = pushText(items);
+      const res = await sendPush(subs, { ...t, url: appUrl || '/', tag: 'eicr-reminder' });
+      pushSent = res.sent;
+      pushErrors = res.errors;
+      if (res.gone.length) await supabase.from('push_subscriptions').delete().in('endpoint', res.gone);
+    }
+
+    // Record the reminders only if at least one channel reached the person,
+    // so a failed send is tried again tomorrow.
+    let logError: string | null = null;
+    if (!emailError || pushSent > 0) {
+      const { error: insErr } = await supabase.from('reminder_log').upsert(
+        items.map((i) => ({ property_id: i.id, expiry_date: i.expiry_date, threshold: i.level })),
+        { onConflict: 'property_id,expiry_date,threshold', ignoreDuplicates: true },
+      );
+      logError = insErr?.message ?? null;
+    }
+
+    results.push({
+      to,
+      emailSent: !emailError,
+      emailError,
+      pushSent,
+      pushErrors,
+      logError,
+      items: summary,
     });
   }
 
-  const apiKey = process.env.RESEND_API_KEY;
-  const to = process.env.ALERT_EMAIL;
-  if (!apiKey || !to) {
-    return NextResponse.json({ error: 'RESEND_API_KEY or ALERT_EMAIL is not set' }, { status: 500 });
-  }
-
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      from: process.env.RESEND_FROM || 'EICR Tracker <onboarding@resend.dev>',
-      to: to.split(',').map((s) => s.trim()).filter(Boolean),
-      subject: email.subject,
-      html: email.html,
-      text: email.text,
-    }),
-  });
-
-  if (!res.ok) {
-    const body = await res.text();
-    return NextResponse.json({ error: `Resend error ${res.status}: ${body}` }, { status: 502 });
-  }
-
-  // Record the reminders only after the email was accepted, so a failed send is tried again tomorrow.
-  const { error: insErr } = await supabase.from('reminder_log').upsert(
-    items.map((i) => ({ property_id: i.id, expiry_date: i.expiry_date, threshold: i.level })),
-    { onConflict: 'property_id,expiry_date,threshold', ignoreDuplicates: true },
-  );
-
-  return NextResponse.json({
-    today,
-    sent: items.length,
-    logError: insErr?.message ?? null,
-    items: items.map(({ name, days, level }) => ({ name, days, level })),
-  });
+  return NextResponse.json({ today, preview, accounts: results });
 }
