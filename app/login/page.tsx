@@ -3,6 +3,21 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
+import Logo from '@/components/Logo';
+
+const EXAMPLE_ROWS = [
+  { name: 'Flat 2, 18 Cheltenham Road', pc: 'BS6 5RN', when: '14 Nov 2026', status: 'expired', text: 'Expired' },
+  { name: '7 Hollybush Lane', pc: 'CR8 3AD', when: '2 Feb 2027', status: 'due', text: 'Due soon' },
+  { name: '31 Station Parade', pc: 'SE25 6TB', when: '19 Aug 2028', status: 'valid', text: 'Valid' },
+  { name: 'The Old Bakery, Unit 4', pc: 'GU1 3LS', when: '6 Nov 2029', status: 'valid', text: 'Valid' },
+] as const;
+
+const STEPS = [
+  { when: '60 days', title: 'First reminder', text: 'Enough time to book an electrician and arrange access with the tenant.' },
+  { when: '30 days', title: 'Second reminder', text: 'A nudge if the inspection is not booked yet.' },
+  { when: '7 days', title: 'Final reminder', text: 'Last call before the report runs out.' },
+  { when: 'On the day', title: 'Expiry notice', text: 'One more email when the report reaches its expiry date, so nothing slips past.' },
+];
 
 export default function LoginPage() {
   const router = useRouter();
@@ -18,7 +33,7 @@ export default function LoginPage() {
     const supabase = createClient();
     const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
     if (error) {
-      setError(error.message === 'Invalid login credentials' ? 'Incorrect email or password.' : error.message);
+      setError(error.message === 'Invalid login credentials' ? 'That email and password do not match. Please try again.' : error.message);
       setBusy(false);
       return;
     }
@@ -27,42 +42,114 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="login">
-      <form onSubmit={onSubmit}>
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="logo" src="/icons/icon-192.png" alt="" />
-        <h1>EICR Tracker</h1>
-        <p>Sign in to see your properties.</p>
-
-        {error && <div className="banner error">{error}</div>}
-
-        <div className="field">
-          <label htmlFor="email">Email</label>
-          <input
-            id="email"
-            type="email"
-            autoComplete="username"
-            inputMode="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-          />
+    <>
+      <header className="site-nav">
+        <div className="container">
+          <Logo />
+          <span className="tag">Electrical safety records for rental property</span>
         </div>
-        <div className="field">
-          <label htmlFor="password">Password</label>
-          <input
-            id="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
+      </header>
+
+      <main>
+        <section className="hero">
+          <div className="container hero-grid">
+            <div className="hero-intro">
+              <h1>Every EICR and its renewal date, in one place.</h1>
+              <p className="lede">
+                Landlords in England must have the electrics in each rental inspected at least every five years.
+                Log each report here, keep the certificate to hand, and get an email well before the next one is due.
+              </p>
+            </div>
+
+            <div className="hero-preview" aria-label="Example of the property list">
+              <div className="panel preview">
+                <div className="preview-bar">
+                  <strong>Your properties</strong>
+                  <span>Sorted by expiry</span>
+                </div>
+                {EXAMPLE_ROWS.map((r) => (
+                  <div className="preview-row" key={r.name}>
+                    <div>
+                      <div className="p-name">{r.name}</div>
+                      <div className="pc">{r.pc}</div>
+                    </div>
+                    <span className="date when">{r.when}</span>
+                    <span className={`badge ${r.status}`}>{r.text}</span>
+                  </div>
+                ))}
+              </div>
+              <p className="preview-caption">Example data. Your own list is private to your account.</p>
+            </div>
+
+            <form className="panel signin" onSubmit={onSubmit}>
+              <h2>Sign in</h2>
+              <p className="sub">Use the email and password you were given.</p>
+
+              {error && <div className="notice error" role="alert">{error}</div>}
+
+              <div className="field">
+                <label htmlFor="email">Email address</label>
+                <input
+                  id="email"
+                  type="email"
+                  autoComplete="username"
+                  inputMode="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="password">Password</label>
+                <input
+                  id="password"
+                  type="password"
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+              <button className="btn primary block" type="submit" disabled={busy}>
+                {busy ? 'Signing in…' : 'Sign in'}
+              </button>
+              <p className="small-print">
+                On a phone? After you sign in, add this page to your home screen to open it like an app.
+              </p>
+            </form>
+          </div>
+        </section>
+
+        <section className="band">
+          <div className="container band-grid">
+            <div className="intro">
+              <h2>How reminders work</h2>
+              <p>
+                Enter the date on the report. The expiry is set five years on, or you can change it if your electrician
+                recommended a shorter period.
+              </p>
+            </div>
+            <ol className="steps">
+              {STEPS.map((s) => (
+                <li key={s.when}>
+                  <span className="when">{s.when}</span>
+                  <div>
+                    <h3>{s.title}</h3>
+                    <p>{s.text}</p>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+      </main>
+
+      <footer className="site-foot">
+        <div className="container">
+          <span>EICR Tracker</span>
+          <span>Private account. Only you can see your properties.</span>
         </div>
-        <button className="btn primary block" type="submit" disabled={busy}>
-          {busy ? 'Signing in…' : 'Sign in'}
-        </button>
-      </form>
-    </main>
+      </footer>
+    </>
   );
 }
