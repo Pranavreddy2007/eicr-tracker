@@ -28,14 +28,20 @@ export async function middleware(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const path = request.nextUrl.pathname;
-  const isLogin = path.startsWith('/login');
+  const isAuthPage = path.startsWith('/login') || path.startsWith('/signup');
+  const isPublicApi = path.startsWith('/api/signup');
 
-  if (!user && !isLogin) {
+  if (isPublicApi) return response;
+
+  if (!user && !isAuthPage) {
+    if (path.startsWith('/api/')) {
+      return NextResponse.json({ error: 'Not signed in' }, { status: 401 });
+    }
     const url = request.nextUrl.clone();
     url.pathname = '/login';
     return NextResponse.redirect(url);
   }
-  if (user && isLogin) {
+  if (user && isAuthPage) {
     const url = request.nextUrl.clone();
     url.pathname = '/';
     return NextResponse.redirect(url);
