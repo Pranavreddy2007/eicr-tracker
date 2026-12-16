@@ -10,6 +10,10 @@ export const CSV_COLUMNS = [
   'expiry_date',
   'certificate_url',
   'certificate_path',
+  'gas_issue_date',
+  'gas_expiry_date',
+  'gas_certificate_url',
+  'gas_certificate_path',
 ] as const;
 
 type Column = (typeof CSV_COLUMNS)[number];
@@ -122,6 +126,18 @@ export function parseImport(text: string): { rows: ImportRow[]; errors: string[]
         certificate_url: url,
         certificate_path: get('certificate_path'),
       };
+      // Add the gas fields only if the file has those columns. Otherwise an import
+      // of an older backup would delete the gas details of existing properties.
+      if (idx('gas_issue_date') !== -1) row.gas_issue_date = normaliseDate(get('gas_issue_date') ?? '');
+      if (idx('gas_expiry_date') !== -1) row.gas_expiry_date = normaliseDate(get('gas_expiry_date') ?? '');
+      if (idx('gas_certificate_url') !== -1) {
+        const gasUrl = get('gas_certificate_url');
+        if (gasUrl && !/^https?:\/\//i.test(gasUrl)) {
+          throw new Error('gas_certificate_url must start with http:// or https://');
+        }
+        row.gas_certificate_url = gasUrl;
+      }
+      if (idx('gas_certificate_path') !== -1) row.gas_certificate_path = get('gas_certificate_path');
       if (id) {
         if (!UUID_RE.test(id)) throw new Error('id is not valid (leave it empty for new properties)');
         row.id = id;

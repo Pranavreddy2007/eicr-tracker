@@ -1,6 +1,6 @@
 # EICR Tracker
 
-A Progressive Web App (PWA) to track EICR certificates for your properties.
+A Progressive Web App (PWA) to track EICR and gas safety certificates for your properties.
 
 New to the project? Read [HANDOVER.md](HANDOVER.md) for the current state and the open items. Coding agents must read [AGENTS.md](AGENTS.md).
 
@@ -36,6 +36,7 @@ eicr-tracker/
 ├── lib/
 │   ├── supabase/client.ts                Browser Supabase client
 │   ├── supabase/server.ts                Server client + service-role client (API routes only)
+│   ├── certificates.ts                   Settings for each certificate type (EICR, gas)
 │   ├── push.ts                           Sends push notifications
 │   ├── dates.ts                          UK-time date logic, status rules
 │   ├── csv.ts                            CSV export / import
@@ -55,6 +56,10 @@ eicr-tracker/
 └── package.json
 ```
 
+### Two certificates for each property
+
+Use the switch at the top of the list to change between **Electrical (EICR)** and **Gas safety**. The property name, address and notes are shared. Each certificate has its own dates, link, PDF and reminders. If you delete a property, you delete both.
+
 ### Status rules
 
 | Colour | Rule |
@@ -62,13 +67,13 @@ eicr-tracker/
 | Green — Valid | More than 60 days left |
 | Amber — Due soon | 60 days or less left (includes the expiry day) |
 | Red — Expired | Expiry date is in the past |
-| Grey — No EICR | No dates entered |
+| Grey — No report / no record | No dates entered |
 
 The list is sorted by expiry date, soonest first. Properties with no date go to the end.
 
 ### Expiry date
 
-When you enter an issue date, the app sets the expiry date to the issue date + 5 years. To use a different date, tick **"Set the expiry date manually"**. The database also does this calculation (a trigger), so CSV rows with only an issue date also get an expiry date.
+When you enter an issue date, the app sets the expiry date. An EICR gets 5 years. A gas safety certificate gets 1 year. To use a different date, tick **"Set the expiry date manually"**. The database also does this calculation (a trigger), so CSV rows with only an issue date also get an expiry date.
 
 ---
 
@@ -158,6 +163,8 @@ Put the public key in `NEXT_PUBLIC_VAPID_PUBLIC_KEY` and the private key in `VAP
 7. In Supabase, go to **Authentication** → **URL Configuration**. Set **Site URL** to your Vercel URL. Click **Save**.
 8. Open your Vercel URL. Sign in with the email and password from step 2.5.
 
+> **UPDATES:** When a new version changes `supabase/schema.sql`, run the whole file again in the SQL Editor **before** you deploy. It keeps your data.
+
 > **IMPORTANT:** If you change an environment variable in Vercel, you must **Redeploy** for the change to have an effect.
 
 ---
@@ -182,10 +189,10 @@ To test it now:
 
 How the reminders work:
 
-- Levels: **60 days, 30 days, 7 days, expired**. Each property gets each level one time.
+- Levels: **60 days, 30 days, 7 days, expired**. Each certificate gets each level one time.
 - If a day is missed, the next run still sends the reminder.
 - If you add a property that already has 20 days left, you get the 30-day reminder (not the 60-day reminder).
-- When you renew an EICR (new expiry date), the reminders start again for the new date.
+- When you renew a certificate (new expiry date), the reminders start again for the new date.
 - If email and push both fail, nothing is recorded, so the job tries again the next day. If one of them succeeds, the reminder counts as sent.
 
 ---
@@ -217,6 +224,7 @@ You stay signed in. Data is the same on the phone and the desktop because it com
   - Rows **without** an `id` are added as new properties.
   - Dates can be `YYYY-MM-DD` or `DD/MM/YYYY`.
   - Use an exported file as a template.
+  - A file without the `gas_…` columns does not change the gas details.
 - The CSV has the storage path of uploaded PDFs, not the PDF files. To keep a copy of the PDFs, download them from Supabase → **Storage** → **certificates**.
 - Supabase also keeps its own database backups. Do a CSV export from time to time as an extra copy.
 

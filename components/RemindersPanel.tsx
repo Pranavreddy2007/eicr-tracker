@@ -146,7 +146,7 @@ export default function RemindersPanel({ email }: { email: string }) {
         <h3>Email reminders</h3>
         <p>
           Sent to <strong style={{ color: 'var(--text)' }}>{email}</strong> 60, 30 and 7 days before each EICR
-          expires, and on the day.
+          and gas safety certificate expires, and on the day.
         </p>
       </div>
 

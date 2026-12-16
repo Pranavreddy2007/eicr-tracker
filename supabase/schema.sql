@@ -1,13 +1,13 @@
 -- =====================================================================
 -- EICR Tracker - database schema
--- Run this whole file ONE time in Supabase: SQL Editor -> New query -> Run.
+-- Run this whole file in Supabase: SQL Editor -> New query -> Run.
 -- It is safe to run again (it uses "if not exists" / "or replace").
 -- =====================================================================
 
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------
--- 1. Properties table (one row = one property and its current EICR)
+-- 1. Properties table (one row = one property, its EICR and its gas certificate)
 -- ---------------------------------------------------------------------
 create table if not exists public.properties (
   id               uuid primary key default gen_random_uuid(),
@@ -24,10 +24,17 @@ create table if not exists public.properties (
   updated_at       timestamptz not null default now()
 );
 
+-- Gas safety certificate (added in version 3). The columns above hold the EICR.
+alter table public.properties add column if not exists gas_issue_date       date;
+alter table public.properties add column if not exists gas_expiry_date      date;
+alter table public.properties add column if not exists gas_certificate_url  text;
+alter table public.properties add column if not exists gas_certificate_path text;
+
 create index if not exists properties_user_expiry_idx
   on public.properties (user_id, expiry_date);
 
--- Expiry = issue date + 5 years when no expiry date is given.
+-- EICR expiry = issue date + 5 years when no expiry date is given.
+-- Gas expiry  = issue date + 1 year when no expiry date is given.
 -- Also keeps updated_at current.
 create or replace function public.properties_before_write()
 returns trigger
@@ -36,6 +43,9 @@ as $$
 begin
   if new.issue_date is not null and new.expiry_date is null then
     new.expiry_date := (new.issue_date + interval '5 years')::date;
+  end if;
+  if new.gas_issue_date is not null and new.gas_expiry_date is null then
+    new.gas_expiry_date := (new.gas_issue_date + interval '1 year')::date;
   end if;
   new.updated_at := now();
   return new;
@@ -82,6 +92,19 @@ create table if not exists public.reminder_log (
 );
 
 alter table public.reminder_log enable row level security;
+
+-- The same log for gas safety certificates (added in version 3). It is a separate
+-- table because a property can have both certificates with the same expiry date.
+create table if not exists public.gas_reminder_log (
+  id          bigint generated always as identity primary key,
+  property_id uuid not null references public.properties (id) on delete cascade,
+  expiry_date date not null,
+  threshold   int  not null,   -- 60, 30, 7, or 0 (= expired)
+  sent_at     timestamptz not null default now(),
+  unique (property_id, expiry_date, threshold)
+);
+
+alter table public.gas_reminder_log enable row level security;
 
 -- ---------------------------------------------------------------------
 -- 3. Private storage bucket for certificate PDFs (max 10 MB, PDF only)

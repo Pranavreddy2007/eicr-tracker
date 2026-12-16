@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-EICR Tracker is a small PWA for a UK landlord. It stores the electrical certificate (EICR) dates of each property and sends reminders before they expire. Real people use the live app.
+EICR Tracker is a small PWA for a UK landlord. It stores the dates of the electrical (EICR) and gas safety certificates of each property and sends reminders before they expire. Real people use the live app.
 
 Read `README.md` for setup and `HANDOVER.md` for the current state.
 
@@ -35,6 +35,7 @@ The build needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. 
 | Send push messages | `lib/push.ts` |
 | Property list, CSV menu | `components/Dashboard.tsx` |
 | Add, edit, delete, PDF upload | `components/PropertyForm.tsx` |
+| Settings for each certificate type (columns, years, names) | `lib/certificates.ts` |
 | Date rules and status colours | `lib/dates.ts` |
 | Sign-in check for each request | `middleware.ts` |
 | Tables, security rules, storage bucket | `supabase/schema.sql` |
@@ -57,10 +58,14 @@ The build needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. 
 
 **Dates**
 - Dates are `YYYY-MM-DD` strings, and "today" is the date in the UK. Use the functions in `lib/dates.ts`. Do not use `new Date(string)` for date rules: it causes one-day errors.
-- The 5-year expiry rule is in two places: `PropertyForm.tsx` and the trigger in `schema.sql`. Keep them the same.
+- The expiry rule (EICR 5 years, gas 1 year) is in two places: `lib/certificates.ts` and the trigger in `schema.sql`. Keep them the same.
+
+**Certificates**
+- The EICR uses the columns without a prefix (`expiry_date`). Gas uses the `gas_` columns. Read them with `certificateOf()`.
+- Check an uploaded PDF path with `isOwnPath()` before you sign it with the service client.
 
 **Reminders**
-- The table `reminder_log` stops duplicate reminders. One row is one property, one expiry date and one level.
+- The tables `reminder_log` (EICR) and `gas_reminder_log` stop duplicate reminders. One row is one property, one expiry date and one level.
 - The job records a reminder only after email or push succeeds. Keep this order, so that a failed send is tried again the next day.
 - To test, use `?preview=1`. Without it, the job sends real messages to real people.
 

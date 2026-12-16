@@ -14,10 +14,10 @@ const EXAMPLE_ROWS = [
 ] as const;
 
 const STEPS = [
-  { when: '60 days', title: 'First reminder', text: 'Enough time to book an electrician and arrange access with the tenant.' },
+  { when: '60 days', title: 'First reminder', text: 'Enough time to book the visit and arrange access with the tenant.' },
   { when: '30 days', title: 'Second reminder', text: 'A nudge if the inspection is not booked yet.' },
-  { when: '7 days', title: 'Final reminder', text: 'Last call before the report runs out.' },
-  { when: 'On the day', title: 'Expiry notice', text: 'One more email when the report reaches its expiry date, so nothing slips past.' },
+  { when: '7 days', title: 'Final reminder', text: 'Last call before the certificate runs out.' },
+  { when: 'On the day', title: 'Expiry notice', text: 'One more email when the certificate reaches its expiry date, so nothing slips past.' },
 ];
 
 export default function LoginPage() {
@@ -47,7 +47,7 @@ export default function LoginPage() {
       <header className="site-nav">
         <div className="container">
           <Logo />
-          <span className="tag">Electrical safety records for rental property</span>
+          <span className="tag">Electrical and gas safety records for rental property</span>
         </div>
       </header>
 
@@ -55,10 +55,11 @@ export default function LoginPage() {
         <section className="hero">
           <div className="container hero-grid">
             <div className="hero-intro">
-              <h1>Every EICR and its renewal date, in one place.</h1>
+              <h1>Every EICR and gas certificate, in one place.</h1>
               <p className="lede">
-                Landlords in England must have the electrics in each rental inspected at least every five years.
-                Log each report here, keep the certificate to hand, and get an email well before the next one is due.
+                Landlords in England must have the electrics in each rental inspected at least every five years, and
+                any gas appliances checked every year. Log each certificate here, keep it to hand, and get an email
+                well before the next one is due.
               </p>
             </div>
 
@@ -130,8 +131,8 @@ export default function LoginPage() {
             <div className="intro">
               <h2>How reminders work</h2>
               <p>
-                Enter the date on the report. The expiry is set five years on, or you can change it if your electrician
-                recommended a shorter period.
+                Enter the date on the certificate. The expiry is set five years on for an EICR and one year on for gas,
+                or you can set your own date.
               </p>
             </div>
             <ol className="steps">

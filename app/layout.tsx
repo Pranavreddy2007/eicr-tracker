@@ -7,7 +7,7 @@ import './globals.css';
 
 export const metadata: Metadata = {
   title: 'EICR Tracker',
-  description: 'Keep track of EICR expiry dates and certificates across your rental properties.',
+  description: 'Keep track of EICR and gas safety certificates across your rental properties.',
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
