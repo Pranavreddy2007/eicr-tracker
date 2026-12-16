@@ -1,0 +1,23 @@
+# Secrets: never commit these
+.env
+.env.*
+!.env.example
+
+# Dependencies and build output
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Hosting and tools
+.vercel/
+supabase/.temp/
+.claude/settings.local.json
+
+# Logs and system files
+*.log
+.DS_Store
+
+# App data exports (can contain addresses)
+eicr-backup-*.csv
