@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
 import { addDays, daysLabel, daysUntil, formatDate, todayISO } from '@/lib/dates';
 import { pushConfigured, sendPush } from '@/lib/push';
+import { CERTIFICATES, KINDS, certificateOf, isOwnPath } from '@/lib/certificates';
+import type { CertificateKind, Property } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -9,13 +11,15 @@ export const runtime = 'nodejs';
 /**
  * Daily check, started by Vercel Cron (see vercel.json).
  *
+ * Checks two certificates for each property: the EICR and the gas safety certificate.
  * Reminder levels: 60 days, 30 days, 7 days, and "expired" (0).
  * Each account gets its own reminders: one email to the account's email address,
  * and one push notification to each of its devices.
- * Each property gets each level ONE time per expiry date (see table reminder_log).
+ * Each certificate gets each level ONE time per expiry date
+ * (see tables reminder_log and gas_reminder_log).
  * If a daily run is missed, the next run still sends the reminder, because the
  * check is "days left <= level", not "days left == level".
- * When you renew an EICR (new expiry date), the reminders start again.
+ * When you renew a certificate (new expiry date), the reminders start again.
  *
  * Test without sending email:
  *   curl -H "Authorization: Bearer $CRON_SECRET" "https://YOUR-APP/api/cron/expiry-check?preview=1"
@@ -23,17 +27,27 @@ export const runtime = 'nodejs';
 
 const LEVELS = [0, 7, 30, 60]; // smallest first
 
-type Row = {
+type Item = {
   id: string;
   user_id: string;
+  kind: CertificateKind;
   name: string;
   address: string | null;
   expiry_date: string;
-  certificate_url: string | null;
-  certificate_path: string | null;
+  days: number;
+  level: number;
+  link: string | null;
 };
 
-type Item = Row & { days: number; level: number; link: string | null };
+function nounFor(kind: CertificateKind): string {
+  return CERTIFICATES[kind].noun;
+}
+
+/** "EICR" or "Gas safety certificate" */
+function titleFor(kind: CertificateKind): string {
+  const noun = nounFor(kind);
+  return noun[0].toUpperCase() + noun.slice(1);
+}
 
 function escapeHtml(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
@@ -52,8 +66,8 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
   const expired = items.filter((i) => i.level === 0).length;
   const subject =
     expired > 0
-      ? `⚠️ ${expired} EICR expired — ${items.length} property reminder(s)`
-      : `EICR reminder: ${items.length} certificate(s) expiring soon`;
+      ? `⚠️ ${expired} certificate(s) expired — ${items.length} reminder(s)`
+      : `Certificate reminder: ${items.length} certificate(s) expiring soon`;
 
   const rows = items
     .map((i) => {
@@ -65,6 +79,7 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
         <tr>
           <td style="padding:12px;border-bottom:1px solid #E4E2DC">
             <strong>${escapeHtml(i.name)}</strong><br/>
+            ${titleFor(i.kind)}<br/>
             <span style="color:#6b7280;white-space:pre-line">${escapeHtml(i.address ?? '')}</span>
           </td>
           <td style="padding:12px;border-bottom:1px solid #E4E2DC;white-space:nowrap">
@@ -79,8 +94,8 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
 
   const html = `
     <div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#18191B">
-      <h2 style="margin:0 0 8px;color:#0F3D3E">EICR expiry reminder</h2>
-      <p style="margin:0 0 16px;color:#374151">These properties need a new electrical inspection soon:</p>
+      <h2 style="margin:0 0 8px;color:#0F3D3E">Certificate expiry reminder</h2>
+      <p style="margin:0 0 16px;color:#374151">These certificates expire soon or have expired. Please book a new inspection:</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px">
         <thead>
           <tr style="text-align:left;background:#F1EFEA">
@@ -99,25 +114,26 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
     .map(
       (i) =>
         `${i.name}${i.address ? ` — ${i.address.replace(/\n/g, ', ')}` : ''}\n` +
+        `  ${titleFor(i.kind)}\n` +
         `  Expiry: ${formatDate(i.expiry_date)} (${daysLabel(i.days)}, ${levelText(i.level)})\n` +
         `  Certificate: ${i.link ?? 'no link'}`,
     )
     .join('\n\n');
 
-  return { subject, html, text: `EICR expiry reminder\n\n${text}\n` };
+  return { subject, html, text: `Certificate expiry reminder\n\n${text}\n` };
 }
 
 function pushText(items: Item[]): { title: string; body: string } {
   if (items.length === 1) {
     const i = items[0];
     const when = i.days < 0 ? `expired ${-i.days} days ago` : i.days === 0 ? 'expires today' : `expires in ${i.days} days`;
-    return { title: 'EICR reminder', body: `${i.name}: the EICR ${when}.` };
+    return { title: `${titleFor(i.kind)} reminder`, body: `${i.name}: the ${nounFor(i.kind)} ${when}.` };
   }
   const expired = items.filter((i) => i.days <= 0).length;
   const lead = expired ? `${expired} expired, ` : '';
   return {
-    title: 'EICR reminders',
-    body: `${items.length} properties need attention (${lead}soonest: ${items[0].name}).`,
+    title: 'Certificate reminders',
+    body: `${items.length} certificates need attention (${lead}soonest: ${items[0].name}).`,
   };
 }
 
@@ -149,45 +165,71 @@ export async function GET(request: NextRequest) {
   const supabase = createServiceClient();
   const today = todayISO();
 
-  const { data: props, error } = await supabase
-    .from('properties')
-    .select('id, user_id, name, address, expiry_date, certificate_url, certificate_path')
-    .not('expiry_date', 'is', null)
-    .lte('expiry_date', addDays(today, Math.max(...LEVELS)));
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  const rows = (props ?? []) as Row[];
-  if (rows.length === 0) return NextResponse.json({ today, sent: 0, message: 'Nothing due.' });
-
-  const { data: logs, error: logErr } = await supabase
-    .from('reminder_log')
-    .select('property_id, expiry_date, threshold')
-    .in('property_id', rows.map((r) => r.id));
-  if (logErr) return NextResponse.json({ error: logErr.message }, { status: 500 });
-
-  const sentKeys = new Set((logs ?? []).map((l) => `${l.property_id}|${l.expiry_date}|${l.threshold}`));
-
   // Group the reminders that are due by account.
   const byUser = new Map<string, Item[]>();
-  for (const r of rows) {
-    const days = daysUntil(r.expiry_date, today);
-    const level = levelFor(days);
-    if (level === null) continue;
-    if (sentKeys.has(`${r.id}|${r.expiry_date}|${level}`)) continue;
+  // If the check of one certificate type fails, the other type must still send its reminders.
+  const checkErrors: string[] = [];
 
-    let link = r.certificate_url;
-    if (!link && r.certificate_path) {
-      const { data } = await supabase.storage
-        .from('certificates')
-        .createSignedUrl(r.certificate_path, 60 * 60 * 24 * 7);
-      link = data?.signedUrl ?? null;
+  for (const kind of KINDS) {
+    const { columns, logTable } = CERTIFICATES[kind];
+
+    const { data: props, error } = await supabase
+      .from('properties')
+      .select('*')
+      .not(columns.expiry, 'is', null)
+      .lte(columns.expiry, addDays(today, Math.max(...LEVELS)));
+    if (error) {
+      checkErrors.push(`${kind}: ${error.message}`);
+      continue;
     }
-    const list = byUser.get(r.user_id) ?? [];
-    list.push({ ...r, days, level, link });
-    byUser.set(r.user_id, list);
+    const rows = (props ?? []) as (Property & { user_id: string })[];
+    if (rows.length === 0) continue;
+
+    const { data: logs, error: logErr } = await supabase
+      .from(logTable)
+      .select('property_id, expiry_date, threshold')
+      .in('property_id', rows.map((r) => r.id));
+    if (logErr) {
+      checkErrors.push(`${kind}: ${logErr.message}`);
+      continue;
+    }
+    const sentKeys = new Set((logs ?? []).map((l) => `${l.property_id}|${l.expiry_date}|${l.threshold}`));
+
+    for (const r of rows) {
+      const cert = certificateOf(r, kind);
+      if (!cert.expiry_date) continue;
+      const days = daysUntil(cert.expiry_date, today);
+      const level = levelFor(days);
+      if (level === null) continue;
+      if (sentKeys.has(`${r.id}|${cert.expiry_date}|${level}`)) continue;
+
+      let link = cert.url;
+      // The service client ignores RLS, so check the owner of the file here.
+      if (!link && cert.path && isOwnPath(cert.path, r.user_id)) {
+        const { data } = await supabase.storage
+          .from('certificates')
+          .createSignedUrl(cert.path, 60 * 60 * 24 * 7);
+        link = data?.signedUrl ?? null;
+      }
+      const list = byUser.get(r.user_id) ?? [];
+      list.push({
+        id: r.id,
+        user_id: r.user_id,
+        kind,
+        name: r.name,
+        address: r.address,
+        expiry_date: cert.expiry_date,
+        days,
+        level,
+        link,
+      });
+      byUser.set(r.user_id, list);
+    }
   }
 
-  if (byUser.size === 0) return NextResponse.json({ today, sent: 0, message: 'All reminders already sent.' });
+  if (byUser.size === 0 && checkErrors.length === 0) {
+    return NextResponse.json({ today, sent: 0, message: 'Nothing due, or all reminders already sent.' });
+  }
 
   const appUrl = process.env.APP_URL;
   const results: Record<string, unknown>[] = [];
@@ -198,7 +240,7 @@ export async function GET(request: NextRequest) {
     const { data: userData } = await supabase.auth.admin.getUserById(userId);
     const to = userData?.user?.email ?? null;
     const email = buildEmail(items, appUrl);
-    const summary = items.map(({ name, expiry_date, days, level }) => ({ name, expiry_date, days, level }));
+    const summary = items.map(({ kind, name, expiry_date, days, level }) => ({ kind, name, expiry_date, days, level }));
 
     const { data: subs } = await supabase
       .from('push_subscriptions')
@@ -226,13 +268,17 @@ export async function GET(request: NextRequest) {
 
     // Record the reminders only if at least one channel reached the person,
     // so a failed send is tried again tomorrow.
-    let logError: string | null = null;
+    const logErrors: string[] = [];
     if (!emailError || pushSent > 0) {
-      const { error: insErr } = await supabase.from('reminder_log').upsert(
-        items.map((i) => ({ property_id: i.id, expiry_date: i.expiry_date, threshold: i.level })),
-        { onConflict: 'property_id,expiry_date,threshold', ignoreDuplicates: true },
-      );
-      logError = insErr?.message ?? null;
+      for (const kind of KINDS) {
+        const sent = items.filter((i) => i.kind === kind);
+        if (sent.length === 0) continue;
+        const { error: insErr } = await supabase.from(CERTIFICATES[kind].logTable).upsert(
+          sent.map((i) => ({ property_id: i.id, expiry_date: i.expiry_date, threshold: i.level })),
+          { onConflict: 'property_id,expiry_date,threshold', ignoreDuplicates: true },
+        );
+        if (insErr) logErrors.push(`${kind}: ${insErr.message}`);
+      }
     }
 
     results.push({
@@ -241,10 +287,10 @@ export async function GET(request: NextRequest) {
       emailError,
       pushSent,
       pushErrors,
-      logError,
+      logErrors,
       items: summary,
     });
   }
 
-  return NextResponse.json({ today, preview, accounts: results });
+  return NextResponse.json({ today, preview, checkErrors, accounts: results }, { status: checkErrors.length ? 500 : 200 });
 }

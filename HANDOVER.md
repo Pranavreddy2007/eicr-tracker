@@ -6,6 +6,7 @@ Status on 16 December 2026.
 
 - Accounts with email, password and an invite code. Each account sees only its own properties.
 - Add, edit and delete properties, with a certificate link or a PDF (10 MB maximum).
+- Separate EICR and gas safety details for each property.
 - List sorted by expiry date, with green, amber and red status.
 - Daily reminders at 60, 30 and 7 days, and at expiry, by email and by push notification.
 - CSV export and import.

@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import type { Property, Status } from '@/lib/types';
+import type { CertificateKind, Property, Status } from '@/lib/types';
+import { CERTIFICATES, KINDS, certificateOf } from '@/lib/certificates';
 import { daysLabel, daysUntil, formatDate, statusFor, todayISO } from '@/lib/dates';
 import { parseImport, toCSV } from '@/lib/csv';
 import PropertyForm from './PropertyForm';
@@ -17,11 +18,24 @@ type Props = {
   loadError: string | null;
 };
 
-const STATUS_TEXT: Record<Status, string> = {
+const STATUS_TEXT: Record<Exclude<Status, 'none'>, string> = {
   valid: 'Valid',
   due: 'Due soon',
   expired: 'Expired',
-  none: 'No report yet',
+};
+
+const VIEW_TEXT: Record<CertificateKind, { intro: string; empty: string; issued: string }> = {
+  eicr: {
+    intro: 'Add a property to start tracking its EICR.',
+    empty: 'Add each rental with the date on its latest EICR. We work out the expiry and email you before it is due.',
+    issued: 'Inspected',
+  },
+  gas: {
+    intro: 'Add a property to start tracking its gas safety certificate.',
+    empty:
+      'Add each rental with the date on its latest gas safety record. We work out the expiry and email you before it is due.',
+    issued: 'Checked',
+  },
 };
 
 /** Short, friendly time-left text. Exact days near the deadline, months and years further out. */
@@ -35,11 +49,13 @@ function timeLeft(days: number): string {
   return `${parts.join(' ')} left`;
 }
 
-function sortByExpiry(a: Property, b: Property): number {
-  if (a.expiry_date && b.expiry_date) {
-    if (a.expiry_date !== b.expiry_date) return a.expiry_date < b.expiry_date ? -1 : 1;
-  } else if (a.expiry_date) return -1;
-  else if (b.expiry_date) return 1;
+function compareByExpiry(a: Property, b: Property, kind: CertificateKind): number {
+  const x = certificateOf(a, kind).expiry_date;
+  const y = certificateOf(b, kind).expiry_date;
+  if (x && y) {
+    if (x !== y) return x < y ? -1 : 1;
+  } else if (x) return -1;
+  else if (y) return 1;
   return a.name.localeCompare(b.name);
 }
 
@@ -48,6 +64,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
   const router = useRouter();
   const importRef = useRef<HTMLInputElement>(null);
 
+  const [kind, setKind] = useState<CertificateKind>('eicr');
   const [items, setItems] = useState<Property[]>(initial);
   const [error, setError] = useState<string | null>(loadError);
   const [notice, setNotice] = useState<string | null>(null);
@@ -82,7 +99,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
 
   // Make short-lived private links for uploaded PDFs.
   useEffect(() => {
-    const paths = items.map((p) => p.certificate_path).filter((p): p is string => !!p);
+    const paths = items.flatMap((p) => KINDS.map((k) => certificateOf(p, k).path)).filter((p): p is string => !!p);
     if (paths.length === 0) {
       setSignedUrls({});
       return;
@@ -104,12 +121,17 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
     };
   }, [items, supabase]);
 
-  const sorted = useMemo(() => [...items].sort(sortByExpiry), [items]);
+  const sorted = useMemo(() => [...items].sort((a, b) => compareByExpiry(a, b, kind)), [items, kind]);
   const counts = useMemo(() => {
     const c = { valid: 0, due: 0, expired: 0, none: 0 };
-    items.forEach((p) => c[statusFor(p.expiry_date, today)]++);
+    items.forEach((p) => c[statusFor(certificateOf(p, kind).expiry_date, today)]++);
     return c;
-  }, [items, today]);
+  }, [items, kind, today]);
+
+  /** How many certificates of one type are expired or due soon. Shown on the view switch. */
+  function needAttention(k: CertificateKind): number {
+    return items.filter((p) => ['due', 'expired'].includes(statusFor(certificateOf(p, k).expiry_date, today))).length;
+  }
 
   function flash(msg: string) {
     setNotice(msg);
@@ -174,6 +196,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
   }
 
   const count = items.length;
+  const view = VIEW_TEXT[kind];
 
   return (
     <>
@@ -240,7 +263,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
               <h1>Your properties</h1>
               <p>
                 {count === 0
-                  ? 'Add a property to start tracking its EICR.'
+                  ? view.intro
                   : `${count} ${count === 1 ? 'property' : 'properties'}, soonest expiry first.`}
               </p>
             </div>
@@ -251,6 +274,23 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
 
           {error && <div className="notice error" role="alert">{error}</div>}
           {notice && <div className="notice ok" role="status">{notice}</div>}
+
+          <div className="views" role="group" aria-label="Certificate type">
+            {KINDS.map((k) => {
+              const n = needAttention(k);
+              return (
+                <button key={k} type="button" aria-pressed={k === kind} onClick={() => setKind(k)}>
+                  {CERTIFICATES[k].tab}
+                  {n > 0 && (
+                    <span className="count">
+                      {n}
+                      <span className="sr-only"> expired or due soon</span>
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
           {count > 0 && (
             <section className="summary" aria-label="Summary">
@@ -278,9 +318,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
           {count === 0 ? (
             <div className="empty">
               <h2>No properties yet</h2>
-              <p>
-                Add each rental with the date on its latest EICR. We work out the expiry and email you before it is due.
-              </p>
+              <p>{view.empty}</p>
               <button className="btn primary" onClick={() => setEditing('new')}>
                 Add your first property
               </button>
@@ -289,7 +327,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
             <div className="table" role="table" aria-label="Properties">
               <div className="thead" role="row">
                 <span role="columnheader">Property</span>
-                <span role="columnheader">Inspected</span>
+                <span role="columnheader">{view.issued}</span>
                 <span role="columnheader">Expires</span>
                 <span role="columnheader">Status</span>
                 <span role="columnheader">Certificate</span>
@@ -297,9 +335,10 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
               </div>
 
               {sorted.map((p) => {
-                const status = statusFor(p.expiry_date, today);
-                const days = p.expiry_date ? daysUntil(p.expiry_date, today) : null;
-                const pdfUrl = p.certificate_path ? signedUrls[p.certificate_path] : undefined;
+                const cert = certificateOf(p, kind);
+                const status = statusFor(cert.expiry_date, today);
+                const days = cert.expiry_date ? daysUntil(cert.expiry_date, today) : null;
+                const pdfUrl = cert.path ? signedUrls[cert.path] : undefined;
                 return (
                   <article key={p.id} className="trow" role="row">
                     <div className="c-prop" role="cell">
@@ -309,27 +348,29 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
                     </div>
 
                     <div className="c-issued" role="cell">
-                      <span className="cell-label">Inspected</span>
-                      <span className="date">{formatDate(p.issue_date)}</span>
+                      <span className="cell-label">{view.issued}</span>
+                      <span className="date">{formatDate(cert.issue_date)}</span>
                     </div>
 
                     <div className="c-expires" role="cell">
                       <span className="cell-label">Expires</span>
-                      <span className="date">{formatDate(p.expiry_date)}</span>
+                      <span className="date">{formatDate(cert.expiry_date)}</span>
                       {days !== null && <span className={`days ${status}`}>{timeLeft(days)}</span>}
                     </div>
 
                     <div className="c-status" role="cell">
-                      <span className={`badge ${status}`}>{STATUS_TEXT[status]}</span>
+                      <span className={`badge ${status}`}>
+                        {status === 'none' ? CERTIFICATES[kind].noRecord : STATUS_TEXT[status]}
+                      </span>
                     </div>
 
                     <div className="c-cert" role="cell">
-                      {p.certificate_url && (
-                        <a className="cert-link" href={p.certificate_url} target="_blank" rel="noopener noreferrer">
+                      {cert.url && (
+                        <a className="cert-link" href={cert.url} target="_blank" rel="noopener noreferrer">
                           Open link
                         </a>
                       )}
-                      {p.certificate_path && (
+                      {cert.path && (
                         <a
                           className="cert-link"
                           href={pdfUrl ?? '#'}
@@ -343,7 +384,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
                           {pdfUrl ? 'View PDF' : 'Loading PDF…'}
                         </a>
                       )}
-                      {!p.certificate_url && !p.certificate_path && <span className="cert-none">None added</span>}
+                      {!cert.url && !cert.path && <span className="cert-none">None added</span>}
                     </div>
 
                     <div className="c-actions" role="cell">
@@ -368,9 +409,10 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
 
       {editing && (
         <PropertyForm
+          kind={kind}
           initial={editing === 'new' ? null : editing}
           userId={userId}
-          pdfUrl={editing !== 'new' && editing.certificate_path ? signedUrls[editing.certificate_path] : undefined}
+          pdfUrl={editing !== 'new' ? signedUrls[certificateOf(editing, kind).path ?? ''] : undefined}
           onClose={() => setEditing(null)}
           onSaved={async (msg) => {
             setEditing(null);

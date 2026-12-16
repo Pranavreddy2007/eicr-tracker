@@ -2,10 +2,13 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-import type { Property } from '@/lib/types';
+import type { CertificateKind, Property } from '@/lib/types';
 import { addYears } from '@/lib/dates';
+import { CERTIFICATES, certificateOf } from '@/lib/certificates';
 
 type Props = {
+  /** The certificate that this form edits. Name, address and notes are shared. */
+  kind: CertificateKind;
   initial: Property | null;
   userId: string;
   pdfUrl?: string;
@@ -14,26 +17,56 @@ type Props = {
 };
 
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
-const EICR_YEARS = 5;
+
+const TEXT: Record<
+  CertificateKind,
+  { addIntro: string; editIntro: string; dates: string; issued: string; due: string; manual: string; link: string; notes: string }
+> = {
+  eicr: {
+    addIntro: 'Enter the details from the latest EICR.',
+    editIntro: 'Update the EICR details or upload a new report.',
+    dates: 'Electrical inspection dates',
+    issued: 'Date of inspection',
+    due: 'Next inspection due',
+    manual:
+      'Set the due date myself. Leave this off to use five years from the inspection, which is the usual period for rented homes.',
+    link: 'Link to the report',
+    notes: 'Electrician, any C2 items to fix, tenant access…',
+  },
+  gas: {
+    addIntro: 'Enter the details from the latest gas safety record (CP12).',
+    editIntro: 'Update the gas safety details or upload a new record.',
+    dates: 'Gas safety check dates',
+    issued: 'Date of gas check',
+    due: 'Next gas check due',
+    manual:
+      'Set the due date myself. Leave this off to use one year from the check. Turn it on if the check was done early and you kept the old due date.',
+    link: 'Link to the record',
+    notes: 'Gas engineer, appliances, tenant access…',
+  },
+};
 
 function safeFileName(name: string): string {
   const base = name.replace(/\.pdf$/i, '').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 60) || 'certificate';
   return `${base}.pdf`;
 }
 
-export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved }: Props) {
+export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, onSaved }: Props) {
   const supabase = useMemo(() => createClient(), []);
   const isNew = !initial;
+  const { years, columns } = CERTIFICATES[kind];
+  const text = TEXT[kind];
+  const saved = initial ? certificateOf(initial, kind) : null;
 
   const [name, setName] = useState(initial?.name ?? '');
   const [address, setAddress] = useState(initial?.address ?? '');
   const [notes, setNotes] = useState(initial?.notes ?? '');
-  const [issue, setIssue] = useState(initial?.issue_date ?? '');
-  const [expiry, setExpiry] = useState(initial?.expiry_date ?? '');
+  const [issue, setIssue] = useState(saved?.issue_date ?? '');
+  const [expiry, setExpiry] = useState(saved?.expiry_date ?? '');
   const [manualExpiry, setManualExpiry] = useState(
-    !!(initial?.expiry_date && (!initial.issue_date || initial.expiry_date !== addYears(initial.issue_date, EICR_YEARS))),
+    !!(saved?.expiry_date && (!saved.issue_date || saved.expiry_date !== addYears(saved.issue_date, years))),
   );
-  const [url, setUrl] = useState(initial?.certificate_url ?? '');
+  const [url, setUrl] = useState(saved?.url ?? '');
   const [file, setFile] = useState<File | null>(null);
   const [removePdf, setRemovePdf] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -50,12 +83,12 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
 
   function onIssueChange(v: string) {
     setIssue(v);
-    if (!manualExpiry) setExpiry(v ? addYears(v, EICR_YEARS) : '');
+    if (!manualExpiry) setExpiry(v ? addYears(v, years) : '');
   }
 
   function onManualToggle(on: boolean) {
     setManualExpiry(on);
-    if (!on) setExpiry(issue ? addYears(issue, EICR_YEARS) : '');
+    if (!on) setExpiry(issue ? addYears(issue, years) : '');
   }
 
   function onFileChange(f: File | null) {
@@ -85,16 +118,16 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
 
     setSaving(true);
     const id = initial?.id ?? crypto.randomUUID();
-    const oldPath = initial?.certificate_path ?? null;
+    const oldPath = saved?.path ?? null;
 
     try {
       const row = {
         name: name.trim(),
         address: address.trim() || null,
         notes: notes.trim() || null,
-        issue_date: issue || null,
-        expiry_date: expiry || (issue ? addYears(issue, EICR_YEARS) : null),
-        certificate_url: trimmedUrl || null,
+        [columns.issue]: issue || null,
+        [columns.expiry]: expiry || (issue ? addYears(issue, years) : null),
+        [columns.url]: trimmedUrl || null,
       };
 
       if (isNew) {
@@ -111,11 +144,11 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
           .from('certificates')
           .upload(path, file, { contentType: 'application/pdf', upsert: false });
         if (upErr) throw new Error(`The details were saved, but the PDF did not upload: ${upErr.message}`);
-        const { error } = await supabase.from('properties').update({ certificate_path: path }).eq('id', id);
+        const { error } = await supabase.from('properties').update({ [columns.path]: path }).eq('id', id);
         if (error) throw error;
         if (oldPath) await supabase.storage.from('certificates').remove([oldPath]);
       } else if (removePdf && oldPath) {
-        const { error } = await supabase.from('properties').update({ certificate_path: null }).eq('id', id);
+        const { error } = await supabase.from('properties').update({ [columns.path]: null }).eq('id', id);
         if (error) throw error;
         await supabase.storage.from('certificates').remove([oldPath]);
       }
@@ -129,7 +162,13 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
 
   async function remove() {
     if (!initial) return;
-    if (!window.confirm(`Delete "${initial.name}"? This cannot be undone.`)) return;
+    if (
+      !window.confirm(
+        `Delete "${initial.name}"? This deletes the property with its EICR and its gas safety details. This cannot be undone.`,
+      )
+    ) {
+      return;
+    }
     setSaving(true);
     setError(null);
     const { error } = await supabase.from('properties').delete().eq('id', initial.id);
@@ -138,9 +177,8 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
       setSaving(false);
       return;
     }
-    if (initial.certificate_path) {
-      await supabase.storage.from('certificates').remove([initial.certificate_path]);
-    }
+    const paths = [initial.certificate_path, initial.gas_certificate_path].filter((p): p is string => !!p);
+    if (paths.length) await supabase.storage.from('certificates').remove(paths);
     onSaved('Property deleted.');
   }
 
@@ -154,7 +192,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
       <form className="dialog" onSubmit={save} role="dialog" aria-modal="true" aria-labelledby="form-title">
         <div className="dialog-head">
           <h2 id="form-title">{isNew ? 'Add a property' : 'Edit property'}</h2>
-          <p>{isNew ? 'Enter the details from the latest EICR.' : 'Update the details or upload a new report.'}</p>
+          <p>{isNew ? text.addIntro : text.editIntro}</p>
         </div>
 
         <div className="dialog-body">
@@ -180,14 +218,14 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
           </div>
 
           <div className="dialog-section">
-            <h3>Inspection dates</h3>
+            <h3>{text.dates}</h3>
             <div className="two-col">
               <div className="field">
-                <label htmlFor="issue">Date of inspection</label>
+                <label htmlFor="issue">{text.issued}</label>
                 <input id="issue" type="date" value={issue} onChange={(e) => onIssueChange(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="expiry">Next inspection due</label>
+                <label htmlFor="expiry">{text.due}</label>
                 <input
                   id="expiry"
                   type="date"
@@ -199,10 +237,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
             </div>
             <label className="check">
               <input type="checkbox" checked={manualExpiry} onChange={(e) => onManualToggle(e.target.checked)} />
-              <span>
-                Set the due date myself. Leave this off to use five years from the inspection, which is the usual
-                period for rented homes.
-              </span>
+              <span>{text.manual}</span>
             </label>
           </div>
 
@@ -210,7 +245,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
             <h3>Certificate</h3>
             <div className="field">
               <label htmlFor="url">
-                Link to the report <span className="opt">(optional)</span>
+                {text.link} <span className="opt">(optional)</span>
               </label>
               <input
                 id="url"
@@ -227,7 +262,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
               <label htmlFor="pdf">
                 Or upload the PDF <span className="opt">(up to 10 MB)</span>
               </label>
-              {initial?.certificate_path && !removePdf && !file && (
+              {saved?.path && !removePdf && !file && (
                 <div className="file-row">
                   <span className="name">A PDF is saved for this property</span>
                   <span style={{ display: 'flex', gap: 14 }}>
@@ -271,7 +306,7 @@ export default function PropertyForm({ initial, userId, pdfUrl, onClose, onSaved
                 rows={3}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Electrician, any C2 items to fix, tenant access…"
+                placeholder={text.notes}
               />
             </div>
           </div>
