@@ -1,8 +1,8 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { createServiceClient } from '@/lib/supabase/server';
-import { addDays, daysLabel, daysUntil, formatDate, todayISO } from '@/lib/dates';
+import { addDays, daysUntil, formatDate, todayISO } from '@/lib/dates';
 import { pushConfigured, sendPush } from '@/lib/push';
-import { CERTIFICATES, KINDS, certificateOf, isOwnPath } from '@/lib/certificates';
+import { CERTIFICATES, KINDS, certificateOf, isOwnPath, whenText } from '@/lib/certificates';
 import type { CertificateKind, Property } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -11,12 +11,13 @@ export const runtime = 'nodejs';
 /**
  * Daily check, started by Vercel Cron (see vercel.json).
  *
- * Checks two certificates for each property: the EICR and the gas safety certificate.
+ * Checks four documents for each property: EICR, gas safety certificate, tenancy end date and EPC.
+ * A tenancy without an end date gets no reminders.
  * Reminder levels: 60 days, 30 days, 7 days, and "expired" (0).
  * Each account gets its own reminders: one email to the account's email address,
  * and one push notification to each of its devices.
  * Each certificate gets each level ONE time per expiry date
- * (see tables reminder_log and gas_reminder_log).
+ * (see tables reminder_log, gas_reminder_log, tenancy_reminder_log and epc_reminder_log).
  * If a daily run is missed, the next run still sends the reminder, because the
  * check is "days left <= level", not "days left == level".
  * When you renew a certificate (new expiry date), the reminders start again.
@@ -58,23 +59,23 @@ function levelFor(days: number): number | null {
   return null;
 }
 
-function levelText(level: number): string {
-  return level === 0 ? 'EXPIRED' : `${level}-day reminder`;
+function levelText(kind: CertificateKind, level: number): string {
+  return level === 0 ? CERTIFICATES[kind].verb.past.toUpperCase() : `${level}-day reminder`;
 }
 
 function buildEmail(items: Item[], appUrl: string | undefined) {
   const expired = items.filter((i) => i.level === 0).length;
   const subject =
     expired > 0
-      ? `⚠️ ${expired} certificate(s) expired — ${items.length} reminder(s)`
-      : `Certificate reminder: ${items.length} certificate(s) expiring soon`;
+      ? `⚠️ ${expired} document(s) expired or ended — ${items.length} reminder(s)`
+      : `Property reminder: ${items.length} document(s) due soon`;
 
   const rows = items
     .map((i) => {
       const colour = i.days <= 0 ? '#991B1B' : '#9A3412';
       const link = i.link
-        ? `<a href="${escapeHtml(i.link)}" style="color:#0F3D3E">Open certificate</a>`
-        : '<span style="color:#6b7280">No certificate link</span>';
+        ? `<a href="${escapeHtml(i.link)}" style="color:#0F3D3E">Open document</a>`
+        : '<span style="color:#6b7280">No document link</span>';
       return `
         <tr>
           <td style="padding:12px;border-bottom:1px solid #E4E2DC">
@@ -84,8 +85,8 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
           </td>
           <td style="padding:12px;border-bottom:1px solid #E4E2DC;white-space:nowrap">
             ${formatDate(i.expiry_date)}<br/>
-            <strong style="color:${colour}">${daysLabel(i.days)}</strong><br/>
-            <span style="color:#6b7280;font-size:12px">${levelText(i.level)}</span>
+            <strong style="color:${colour}">${whenText(i.kind, i.days)}</strong><br/>
+            <span style="color:#6b7280;font-size:12px">${levelText(i.kind, i.level)}</span>
           </td>
           <td style="padding:12px;border-bottom:1px solid #E4E2DC">${link}</td>
         </tr>`;
@@ -94,14 +95,14 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
 
   const html = `
     <div style="font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;max-width:640px;margin:0 auto;color:#18191B">
-      <h2 style="margin:0 0 8px;color:#0F3D3E">Certificate expiry reminder</h2>
-      <p style="margin:0 0 16px;color:#374151">These certificates expire soon or have expired. Please book a new inspection:</p>
+      <h2 style="margin:0 0 8px;color:#0F3D3E">Property document reminder</h2>
+      <p style="margin:0 0 16px;color:#374151">These documents expire or end soon, or have already done so:</p>
       <table style="width:100%;border-collapse:collapse;font-size:14px">
         <thead>
           <tr style="text-align:left;background:#F1EFEA">
             <th style="padding:10px 12px">Property</th>
-            <th style="padding:10px 12px">Expiry</th>
-            <th style="padding:10px 12px">Certificate</th>
+            <th style="padding:10px 12px">Date</th>
+            <th style="padding:10px 12px">Document</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -115,25 +116,25 @@ function buildEmail(items: Item[], appUrl: string | undefined) {
       (i) =>
         `${i.name}${i.address ? ` — ${i.address.replace(/\n/g, ', ')}` : ''}\n` +
         `  ${titleFor(i.kind)}\n` +
-        `  Expiry: ${formatDate(i.expiry_date)} (${daysLabel(i.days)}, ${levelText(i.level)})\n` +
-        `  Certificate: ${i.link ?? 'no link'}`,
+        `  Date: ${formatDate(i.expiry_date)} (${whenText(i.kind, i.days)}, ${levelText(i.kind, i.level)})\n` +
+        `  Document: ${i.link ?? 'no link'}`,
     )
     .join('\n\n');
 
-  return { subject, html, text: `Certificate expiry reminder\n\n${text}\n` };
+  return { subject, html, text: `Property document reminder\n\n${text}\n` };
 }
 
 function pushText(items: Item[]): { title: string; body: string } {
   if (items.length === 1) {
     const i = items[0];
-    const when = i.days < 0 ? `expired ${-i.days} days ago` : i.days === 0 ? 'expires today' : `expires in ${i.days} days`;
+    const when = whenText(i.kind, i.days);
     return { title: `${titleFor(i.kind)} reminder`, body: `${i.name}: the ${nounFor(i.kind)} ${when}.` };
   }
   const expired = items.filter((i) => i.days <= 0).length;
   const lead = expired ? `${expired} expired, ` : '';
   return {
-    title: 'Certificate reminders',
-    body: `${items.length} certificates need attention (${lead}soonest: ${items[0].name}).`,
+    title: 'Property reminders',
+    body: `${items.length} documents need attention (${lead}soonest: ${items[0].name}).`,
   };
 }
 

@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
-import type { CertificateKind, Property, Status } from '@/lib/types';
-import { CERTIFICATES, KINDS, certificateOf } from '@/lib/certificates';
-import { daysLabel, daysUntil, formatDate, statusFor, todayISO } from '@/lib/dates';
+import type { CertificateKind, Property } from '@/lib/types';
+import { CERTIFICATES, KINDS, certificateOf, ratingBelowMinimum, statusOf, statusText, whenText } from '@/lib/certificates';
+import { daysLabel, daysUntil, formatDate, todayISO } from '@/lib/dates';
 import { parseImport, toCSV } from '@/lib/csv';
 import PropertyForm from './PropertyForm';
 import Logo from './Logo';
@@ -18,28 +18,44 @@ type Props = {
   loadError: string | null;
 };
 
-const STATUS_TEXT: Record<Exclude<Status, 'none'>, string> = {
-  valid: 'Valid',
-  due: 'Due soon',
-  expired: 'Expired',
-};
-
-const VIEW_TEXT: Record<CertificateKind, { intro: string; empty: string; issued: string }> = {
+const VIEW_TEXT: Record<CertificateKind, { intro: string; empty: string; issued: string; ends: string; document: string }> = {
   eicr: {
     intro: 'Add a property to start tracking its EICR.',
     empty: 'Add each rental with the date on its latest EICR. We work out the expiry and email you before it is due.',
     issued: 'Inspected',
+    ends: 'Expires',
+    document: 'Certificate',
   },
   gas: {
     intro: 'Add a property to start tracking its gas safety certificate.',
     empty:
       'Add each rental with the date on its latest gas safety record. We work out the expiry and email you before it is due.',
     issued: 'Checked',
+    ends: 'Expires',
+    document: 'Certificate',
+  },
+  tenancy: {
+    intro: 'Add a property to start tracking its tenancy agreement.',
+    empty: 'Add each rental with the start date of its tenancy and a copy of the agreement.',
+    issued: 'Started',
+    ends: 'Ends',
+    document: 'Agreement',
+  },
+  epc: {
+    intro: 'Add a property to start tracking its EPC.',
+    empty: 'Add each rental with the date on its EPC. We work out the expiry and email you before it is due.',
+    issued: 'Assessed',
+    ends: 'Expires',
+    document: 'Certificate',
   },
 };
 
 /** Short, friendly time-left text. Exact days near the deadline, months and years further out. */
-function timeLeft(days: number): string {
+function timeLeft(days: number, kind: CertificateKind): string {
+  if (days <= 0) {
+    const t = whenText(kind, days);
+    return t[0].toUpperCase() + t.slice(1);
+  }
   if (days < 90) return daysLabel(days);
   const years = Math.floor(days / 365);
   const months = Math.floor((days - years * 365) / 30.44);
@@ -124,13 +140,13 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
   const sorted = useMemo(() => [...items].sort((a, b) => compareByExpiry(a, b, kind)), [items, kind]);
   const counts = useMemo(() => {
     const c = { valid: 0, due: 0, expired: 0, none: 0 };
-    items.forEach((p) => c[statusFor(certificateOf(p, kind).expiry_date, today)]++);
+    items.forEach((p) => c[statusOf(certificateOf(p, kind), today)]++);
     return c;
   }, [items, kind, today]);
 
   /** How many certificates of one type are expired or due soon. Shown on the view switch. */
   function needAttention(k: CertificateKind): number {
-    return items.filter((p) => ['due', 'expired'].includes(statusFor(certificateOf(p, k).expiry_date, today))).length;
+    return items.filter((p) => ['due', 'expired'].includes(statusOf(certificateOf(p, k), today))).length;
   }
 
   function flash(msg: string) {
@@ -197,6 +213,7 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
 
   const count = items.length;
   const view = VIEW_TEXT[kind];
+  const labels = CERTIFICATES[kind].summary;
 
   return (
     <>
@@ -296,19 +313,19 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
             <section className="summary" aria-label="Summary">
               <div>
                 <div className="num">{counts.expired}</div>
-                <div className="lbl"><span className="dot expired" />Expired</div>
+                <div className="lbl"><span className="dot expired" />{labels.expired}</div>
               </div>
               <div>
                 <div className="num">{counts.due}</div>
                 <div className="lbl">
                   <span className="dot due" />
-                  <span className="lbl-long">Due within 60 days</span>
-                  <span className="lbl-short">Due soon</span>
+                  <span className="lbl-long">{labels.dueLong}</span>
+                  <span className="lbl-short">{labels.dueShort}</span>
                 </div>
               </div>
               <div>
                 <div className="num">{counts.valid}</div>
-                <div className="lbl"><span className="dot valid" />Valid</div>
+                <div className="lbl"><span className="dot valid" />{labels.valid}</div>
               </div>
             </section>
           )}
@@ -328,15 +345,15 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
               <div className="thead" role="row">
                 <span role="columnheader">Property</span>
                 <span role="columnheader">{view.issued}</span>
-                <span role="columnheader">Expires</span>
+                <span role="columnheader">{view.ends}</span>
                 <span role="columnheader">Status</span>
-                <span role="columnheader">Certificate</span>
+                <span role="columnheader">{view.document}</span>
                 <span role="columnheader"><span className="sr-only">Actions</span></span>
               </div>
 
               {sorted.map((p) => {
                 const cert = certificateOf(p, kind);
-                const status = statusFor(cert.expiry_date, today);
+                const status = statusOf(cert, today);
                 const days = cert.expiry_date ? daysUntil(cert.expiry_date, today) : null;
                 const pdfUrl = cert.path ? signedUrls[cert.path] : undefined;
                 return (
@@ -353,15 +370,23 @@ export default function Dashboard({ userId, email, initial, loadError }: Props) 
                     </div>
 
                     <div className="c-expires" role="cell">
-                      <span className="cell-label">Expires</span>
-                      <span className="date">{formatDate(cert.expiry_date)}</span>
-                      {days !== null && <span className={`days ${status}`}>{timeLeft(days)}</span>}
+                      <span className="cell-label">{view.ends}</span>
+                      <span className="date">
+                        {kind === 'tenancy' && cert.issue_date && !cert.expiry_date ? 'No end date' : formatDate(cert.expiry_date)}
+                      </span>
+                      {days !== null && <span className={`days ${status}`}>{timeLeft(days, kind)}</span>}
                     </div>
 
                     <div className="c-status" role="cell">
                       <span className={`badge ${status}`}>
-                        {status === 'none' ? CERTIFICATES[kind].noRecord : STATUS_TEXT[status]}
+                        {statusText(kind, cert, today)}
                       </span>
+                      {kind === 'epc' && p.epc_rating && (
+                        <span className={`rating${ratingBelowMinimum(p.epc_rating) ? ' low' : ''}`}>
+                          Rating {p.epc_rating}
+                          {ratingBelowMinimum(p.epc_rating) && ': below E'}
+                        </span>
+                      )}
                     </div>
 
                     <div className="c-cert" role="cell">

@@ -47,7 +47,7 @@ export default function LoginPage() {
       <header className="site-nav">
         <div className="container">
           <Logo />
-          <span className="tag">Electrical and gas safety records for rental property</span>
+          <span className="tag">Safety certificates and tenancy records for rental property</span>
         </div>
       </header>
 
@@ -55,11 +55,11 @@ export default function LoginPage() {
         <section className="hero">
           <div className="container hero-grid">
             <div className="hero-intro">
-              <h1>Every EICR and gas certificate, in one place.</h1>
+              <h1>Every certificate and tenancy, in one place.</h1>
               <p className="lede">
                 Landlords in England must have the electrics in each rental inspected at least every five years, and
-                any gas appliances checked every year. Log each certificate here, keep it to hand, and get an email
-                well before the next one is due.
+                any gas appliances checked every year. Keep each EICR, gas safety record, EPC and tenancy agreement
+                here, and get an email well before the next one is due.
               </p>
             </div>
 
@@ -131,8 +131,8 @@ export default function LoginPage() {
             <div className="intro">
               <h2>How reminders work</h2>
               <p>
-                Enter the date on the certificate. The expiry is set five years on for an EICR and one year on for gas,
-                or you can set your own date.
+                Enter the date on each certificate. The expiry is set five years on for an EICR, one year on for gas and
+                ten years on for an EPC, or you can set your own date.
               </p>
             </div>
             <ol className="steps">

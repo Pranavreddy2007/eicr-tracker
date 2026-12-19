@@ -1,6 +1,6 @@
 # EICR Tracker
 
-A Progressive Web App (PWA) to track EICR and gas safety certificates for your properties.
+A Progressive Web App (PWA) to track the EICR, gas safety certificate, tenancy agreement and EPC of each property.
 
 New to the project? Read [HANDOVER.md](HANDOVER.md) for the current state and the open items. Coding agents must read [AGENTS.md](AGENTS.md).
 
@@ -36,7 +36,7 @@ eicr-tracker/
 ├── lib/
 │   ├── supabase/client.ts                Browser Supabase client
 │   ├── supabase/server.ts                Server client + service-role client (API routes only)
-│   ├── certificates.ts                   Settings for each certificate type (EICR, gas)
+│   ├── certificates.ts                   Settings for each document type (EICR, gas, tenancy, EPC)
 │   ├── push.ts                           Sends push notifications
 │   ├── dates.ts                          UK-time date logic, status rules
 │   ├── csv.ts                            CSV export / import
@@ -56,9 +56,11 @@ eicr-tracker/
 └── package.json
 ```
 
-### Two certificates for each property
+### Four documents for each property
 
-Use the switch at the top of the list to change between **Electrical (EICR)** and **Gas safety**. The property name, address and notes are shared. Each certificate has its own dates, link, PDF and reminders. If you delete a property, you delete both.
+Use the switch at the top of the list to change between **Electrical (EICR)**, **Gas safety**, **Tenancy** and **EPC**. The property name, address and notes are shared. Each document has its own dates, link, PDF and reminders. The EPC also has an optional rating (A to G). If you delete a property, you delete all four.
+
+A tenancy with a start date and no end date shows as **Rolling** and gets no reminders.
 
 ### Status rules
 
@@ -73,7 +75,7 @@ The list is sorted by expiry date, soonest first. Properties with no date go to 
 
 ### Expiry date
 
-When you enter an issue date, the app sets the expiry date. An EICR gets 5 years. A gas safety certificate gets 1 year. To use a different date, tick **"Set the expiry date manually"**. The database also does this calculation (a trigger), so CSV rows with only an issue date also get an expiry date.
+When you enter an issue date, the app sets the expiry date. An EICR gets 5 years, a gas safety certificate 1 year and an EPC 10 years. A tenancy gets no end date: since 1 May 2026, tenancies in England roll on. Add an end date only if a tenancy is due to end. To use a different date, tick **"Set the expiry date manually"**. The database also does this calculation (a trigger), so CSV rows with only an issue date also get an expiry date.
 
 ---
 
@@ -189,7 +191,7 @@ To test it now:
 
 How the reminders work:
 
-- Levels: **60 days, 30 days, 7 days, expired**. Each certificate gets each level one time.
+- Levels: **60 days, 30 days, 7 days, expired**. Each document gets each level one time.
 - If a day is missed, the next run still sends the reminder.
 - If you add a property that already has 20 days left, you get the 30-day reminder (not the 60-day reminder).
 - When you renew a certificate (new expiry date), the reminders start again for the new date.
@@ -224,7 +226,7 @@ You stay signed in. Data is the same on the phone and the desktop because it com
   - Rows **without** an `id` are added as new properties.
   - Dates can be `YYYY-MM-DD` or `DD/MM/YYYY`.
   - Use an exported file as a template.
-  - A file without the `gas_…` columns does not change the gas details.
+  - A file without the `gas_…`, `tenancy_…` or `epc_…` columns does not change those details.
 - The CSV has the storage path of uploaded PDFs, not the PDF files. To keep a copy of the PDFs, download them from Supabase → **Storage** → **certificates**.
 - Supabase also keeps its own database backups. Do a CSV export from time to time as an extra copy.
 

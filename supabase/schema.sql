@@ -7,7 +7,8 @@
 create extension if not exists pgcrypto;
 
 -- ---------------------------------------------------------------------
--- 1. Properties table (one row = one property, its EICR and its gas certificate)
+-- 1. Properties table (one row = one property, with its EICR, gas certificate,
+--    tenancy agreement and EPC)
 -- ---------------------------------------------------------------------
 create table if not exists public.properties (
   id               uuid primary key default gen_random_uuid(),
@@ -30,11 +31,29 @@ alter table public.properties add column if not exists gas_expiry_date      date
 alter table public.properties add column if not exists gas_certificate_url  text;
 alter table public.properties add column if not exists gas_certificate_path text;
 
+-- Tenancy agreement and EPC (added in version 4).
+-- A tenancy has no automatic end date: since 1 May 2026 tenancies in England roll on.
+alter table public.properties add column if not exists tenancy_start_date    date;
+alter table public.properties add column if not exists tenancy_end_date      date;
+alter table public.properties add column if not exists tenancy_document_url  text;
+alter table public.properties add column if not exists tenancy_document_path text;
+alter table public.properties add column if not exists epc_issue_date        date;
+alter table public.properties add column if not exists epc_expiry_date       date;
+alter table public.properties add column if not exists epc_certificate_url   text;
+alter table public.properties add column if not exists epc_certificate_path  text;
+alter table public.properties add column if not exists epc_rating            text;
+
+alter table public.properties drop constraint if exists properties_epc_rating_check;
+alter table public.properties add constraint properties_epc_rating_check
+  check (epc_rating is null or epc_rating in ('A', 'B', 'C', 'D', 'E', 'F', 'G'));
+
 create index if not exists properties_user_expiry_idx
   on public.properties (user_id, expiry_date);
 
 -- EICR expiry = issue date + 5 years when no expiry date is given.
 -- Gas expiry  = issue date + 1 year when no expiry date is given.
+-- EPC expiry  = issue date + 10 years when no expiry date is given.
+-- A tenancy gets no automatic end date.
 -- Also keeps updated_at current.
 create or replace function public.properties_before_write()
 returns trigger
@@ -46,6 +65,9 @@ begin
   end if;
   if new.gas_issue_date is not null and new.gas_expiry_date is null then
     new.gas_expiry_date := (new.gas_issue_date + interval '1 year')::date;
+  end if;
+  if new.epc_issue_date is not null and new.epc_expiry_date is null then
+    new.epc_expiry_date := (new.epc_issue_date + interval '10 years')::date;
   end if;
   new.updated_at := now();
   return new;
@@ -105,6 +127,27 @@ create table if not exists public.gas_reminder_log (
 );
 
 alter table public.gas_reminder_log enable row level security;
+
+-- The same logs for tenancy end dates and EPCs (added in version 4).
+create table if not exists public.tenancy_reminder_log (
+  id          bigint generated always as identity primary key,
+  property_id uuid not null references public.properties (id) on delete cascade,
+  expiry_date date not null,   -- the tenancy end date
+  threshold   int  not null,
+  sent_at     timestamptz not null default now(),
+  unique (property_id, expiry_date, threshold)
+);
+alter table public.tenancy_reminder_log enable row level security;
+
+create table if not exists public.epc_reminder_log (
+  id          bigint generated always as identity primary key,
+  property_id uuid not null references public.properties (id) on delete cascade,
+  expiry_date date not null,
+  threshold   int  not null,
+  sent_at     timestamptz not null default now(),
+  unique (property_id, expiry_date, threshold)
+);
+alter table public.epc_reminder_log enable row level security;
 
 -- ---------------------------------------------------------------------
 -- 3. Private storage bucket for certificate PDFs (max 10 MB, PDF only)
