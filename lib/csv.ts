@@ -14,7 +14,22 @@ export const CSV_COLUMNS = [
   'gas_expiry_date',
   'gas_certificate_url',
   'gas_certificate_path',
+  'tenancy_start_date',
+  'tenancy_end_date',
+  'tenancy_document_url',
+  'tenancy_document_path',
+  'epc_issue_date',
+  'epc_expiry_date',
+  'epc_certificate_url',
+  'epc_certificate_path',
+  'epc_rating',
 ] as const;
+
+// Columns added after version 1. An import sets them only if the file has the column,
+// so that an older backup does not delete details that it does not contain.
+const LATER_DATES = ['gas_issue_date', 'gas_expiry_date', 'tenancy_start_date', 'tenancy_end_date', 'epc_issue_date', 'epc_expiry_date'] as const;
+const LATER_URLS = ['gas_certificate_url', 'tenancy_document_url', 'epc_certificate_url'] as const;
+const LATER_PATHS = ['gas_certificate_path', 'tenancy_document_path', 'epc_certificate_path'] as const;
 
 type Column = (typeof CSV_COLUMNS)[number];
 
@@ -126,18 +141,19 @@ export function parseImport(text: string): { rows: ImportRow[]; errors: string[]
         certificate_url: url,
         certificate_path: get('certificate_path'),
       };
-      // Add the gas fields only if the file has those columns. Otherwise an import
-      // of an older backup would delete the gas details of existing properties.
-      if (idx('gas_issue_date') !== -1) row.gas_issue_date = normaliseDate(get('gas_issue_date') ?? '');
-      if (idx('gas_expiry_date') !== -1) row.gas_expiry_date = normaliseDate(get('gas_expiry_date') ?? '');
-      if (idx('gas_certificate_url') !== -1) {
-        const gasUrl = get('gas_certificate_url');
-        if (gasUrl && !/^https?:\/\//i.test(gasUrl)) {
-          throw new Error('gas_certificate_url must start with http:// or https://');
-        }
-        row.gas_certificate_url = gasUrl;
+      for (const c of LATER_DATES) if (idx(c) !== -1) row[c] = normaliseDate(get(c) ?? '');
+      for (const c of LATER_PATHS) if (idx(c) !== -1) row[c] = get(c);
+      for (const c of LATER_URLS) {
+        if (idx(c) === -1) continue;
+        const v = get(c);
+        if (v && !/^https?:\/\//i.test(v)) throw new Error(`${c} must start with http:// or https://`);
+        row[c] = v;
       }
-      if (idx('gas_certificate_path') !== -1) row.gas_certificate_path = get('gas_certificate_path');
+      if (idx('epc_rating') !== -1) {
+        const rating = get('epc_rating')?.toUpperCase() ?? null;
+        if (rating && !/^[A-G]$/.test(rating)) throw new Error('epc_rating must be a letter from A to G');
+        row.epc_rating = rating;
+      }
       if (id) {
         if (!UUID_RE.test(id)) throw new Error('id is not valid (leave it empty for new properties)');
         row.id = id;

@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-EICR Tracker is a small PWA for a UK landlord. It stores the dates of the electrical (EICR) and gas safety certificates of each property and sends reminders before they expire. Real people use the live app.
+EICR Tracker is a small PWA for a UK landlord. It stores the EICR, gas safety certificate, tenancy agreement and EPC of each property and sends reminders before they expire. Real people use the live app.
 
 Read `README.md` for setup and `HANDOVER.md` for the current state.
 
@@ -35,7 +35,7 @@ The build needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. 
 | Send push messages | `lib/push.ts` |
 | Property list, CSV menu | `components/Dashboard.tsx` |
 | Add, edit, delete, PDF upload | `components/PropertyForm.tsx` |
-| Settings for each certificate type (columns, years, names) | `lib/certificates.ts` |
+| Settings for each document type (columns, years, names, status text) | `lib/certificates.ts` |
 | Date rules and status colours | `lib/dates.ts` |
 | Sign-in check for each request | `middleware.ts` |
 | Tables, security rules, storage bucket | `supabase/schema.sql` |
@@ -58,14 +58,15 @@ The build needs `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY`. 
 
 **Dates**
 - Dates are `YYYY-MM-DD` strings, and "today" is the date in the UK. Use the functions in `lib/dates.ts`. Do not use `new Date(string)` for date rules: it causes one-day errors.
-- The expiry rule (EICR 5 years, gas 1 year) is in two places: `lib/certificates.ts` and the trigger in `schema.sql`. Keep them the same.
+- The expiry rule (EICR 5 years, gas 1 year, EPC 10 years, tenancy none) is in two places: `lib/certificates.ts` and the trigger in `schema.sql`. Keep them the same.
 
 **Certificates**
-- The EICR uses the columns without a prefix (`expiry_date`). Gas uses the `gas_` columns. Read them with `certificateOf()`.
+- The EICR uses the columns without a prefix (`expiry_date`). The others use the `gas_`, `tenancy_` and `epc_` columns. Read them with `certificateOf()` and `statusOf()`.
+- To add a document type, add it to `KINDS` and `CERTIFICATES` in `lib/certificates.ts`, then follow the type errors.
 - Check an uploaded PDF path with `isOwnPath()` before you sign it with the service client.
 
 **Reminders**
-- The tables `reminder_log` (EICR) and `gas_reminder_log` stop duplicate reminders. One row is one property, one expiry date and one level.
+- The tables `reminder_log` (EICR), `gas_reminder_log`, `tenancy_reminder_log` and `epc_reminder_log` stop duplicate reminders. One row is one property, one expiry date and one level.
 - The job records a reminder only after email or push succeeds. Keep this order, so that a failed send is tried again the next day.
 - To test, use `?preview=1`. Without it, the job sends real messages to real people.
 

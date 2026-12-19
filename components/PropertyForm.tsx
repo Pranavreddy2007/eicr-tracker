@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import type { CertificateKind, Property } from '@/lib/types';
 import { addYears } from '@/lib/dates';
-import { CERTIFICATES, certificateOf } from '@/lib/certificates';
+import { CERTIFICATES, EPC_RATINGS, KINDS, certificateOf, ratingBelowMinimum } from '@/lib/certificates';
 
 type Props = {
   /** The certificate that this form edits. Name, address and notes are shared. */
@@ -20,7 +20,18 @@ const MAX_PDF_BYTES = 10 * 1024 * 1024;
 
 const TEXT: Record<
   CertificateKind,
-  { addIntro: string; editIntro: string; dates: string; issued: string; due: string; manual: string; link: string; notes: string }
+  {
+    addIntro: string;
+    editIntro: string;
+    dates: string;
+    issued: string;
+    due: string;
+    /** Text of the "set the date myself" box. For a type with no automatic date, a hint under the dates. */
+    manual: string;
+    document: string;
+    link: string;
+    notes: string;
+  }
 > = {
   eicr: {
     addIntro: 'Enter the details from the latest EICR.',
@@ -30,6 +41,7 @@ const TEXT: Record<
     due: 'Next inspection due',
     manual:
       'Set the due date myself. Leave this off to use five years from the inspection, which is the usual period for rented homes.',
+    document: 'Certificate',
     link: 'Link to the report',
     notes: 'Electrician, any C2 items to fix, tenant access…',
   },
@@ -41,8 +53,32 @@ const TEXT: Record<
     due: 'Next gas check due',
     manual:
       'Set the due date myself. Leave this off to use one year from the check. Turn it on if the check was done early and you kept the old due date.',
+    document: 'Certificate',
     link: 'Link to the record',
     notes: 'Gas engineer, appliances, tenant access…',
+  },
+  tenancy: {
+    addIntro: 'Enter the details from the tenancy agreement.',
+    editIntro: 'Update the tenancy details or upload a new agreement.',
+    dates: 'Tenancy dates',
+    issued: 'Start date',
+    due: 'End date (optional)',
+    manual:
+      'Leave the end date empty for a rolling tenancy. Since 1 May 2026, tenancies in England have no fixed end date. Add one only if the tenancy is due to end, for example after notice.',
+    document: 'Tenancy agreement',
+    link: 'Link to the agreement',
+    notes: 'Tenant names, rent, deposit scheme…',
+  },
+  epc: {
+    addIntro: 'Enter the details from the Energy Performance Certificate.',
+    editIntro: 'Update the EPC details or upload a new certificate.',
+    dates: 'EPC dates',
+    issued: 'Date of assessment',
+    due: 'Valid until',
+    manual: 'Set the date myself. Leave this off to use ten years from the assessment, which is how long an EPC lasts.',
+    document: 'Certificate',
+    link: 'Link to the certificate',
+    notes: 'Assessor, recommended improvements, exemption…',
   },
 };
 
@@ -64,8 +100,10 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
   const [issue, setIssue] = useState(saved?.issue_date ?? '');
   const [expiry, setExpiry] = useState(saved?.expiry_date ?? '');
   const [manualExpiry, setManualExpiry] = useState(
-    !!(saved?.expiry_date && (!saved.issue_date || saved.expiry_date !== addYears(saved.issue_date, years))),
+    years === null ||
+      !!(saved?.expiry_date && (!saved.issue_date || saved.expiry_date !== addYears(saved.issue_date, years))),
   );
+  const [rating, setRating] = useState(initial?.epc_rating ?? '');
   const [url, setUrl] = useState(saved?.url ?? '');
   const [file, setFile] = useState<File | null>(null);
   const [removePdf, setRemovePdf] = useState(false);
@@ -83,12 +121,12 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
 
   function onIssueChange(v: string) {
     setIssue(v);
-    if (!manualExpiry) setExpiry(v ? addYears(v, years) : '');
+    if (!manualExpiry && years !== null) setExpiry(v ? addYears(v, years) : '');
   }
 
   function onManualToggle(on: boolean) {
     setManualExpiry(on);
-    if (!on) setExpiry(issue ? addYears(issue, years) : '');
+    if (!on && years !== null) setExpiry(issue ? addYears(issue, years) : '');
   }
 
   function onFileChange(f: File | null) {
@@ -112,9 +150,11 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
     const trimmedUrl = url.trim();
     if (!name.trim()) return setError('Please give the property a name.');
     if (trimmedUrl && !/^https?:\/\//i.test(trimmedUrl)) {
-      return setError('The certificate link must start with https://');
+      return setError('The link must start with https://');
     }
-    if (issue && expiry && expiry < issue) return setError('The due date cannot be before the inspection date.');
+    if (issue && expiry && expiry < issue) {
+      return setError(`The ${text.due.replace(' (optional)', '').toLowerCase()} cannot be before the ${text.issued.toLowerCase()}.`);
+    }
 
     setSaving(true);
     const id = initial?.id ?? crypto.randomUUID();
@@ -126,8 +166,9 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
         address: address.trim() || null,
         notes: notes.trim() || null,
         [columns.issue]: issue || null,
-        [columns.expiry]: expiry || (issue ? addYears(issue, years) : null),
+        [columns.expiry]: expiry || (issue && years !== null ? addYears(issue, years) : null),
         [columns.url]: trimmedUrl || null,
+        ...(kind === 'epc' ? { epc_rating: rating || null } : {}),
       };
 
       if (isNew) {
@@ -164,7 +205,7 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
     if (!initial) return;
     if (
       !window.confirm(
-        `Delete "${initial.name}"? This deletes the property with its EICR and its gas safety details. This cannot be undone.`,
+        `Delete "${initial.name}"? This deletes the property and all its documents: EICR, gas safety, tenancy and EPC. This cannot be undone.`,
       )
     ) {
       return;
@@ -177,7 +218,7 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
       setSaving(false);
       return;
     }
-    const paths = [initial.certificate_path, initial.gas_certificate_path].filter((p): p is string => !!p);
+    const paths = KINDS.map((k) => certificateOf(initial, k).path).filter((p): p is string => !!p);
     if (paths.length) await supabase.storage.from('certificates').remove(paths);
     onSaved('Property deleted.');
   }
@@ -235,14 +276,38 @@ export default function PropertyForm({ kind, initial, userId, pdfUrl, onClose, o
                 />
               </div>
             </div>
-            <label className="check">
-              <input type="checkbox" checked={manualExpiry} onChange={(e) => onManualToggle(e.target.checked)} />
-              <span>{text.manual}</span>
-            </label>
+            {years === null ? (
+              <p className="hint" style={{ margin: '-6px 0 20px' }}>{text.manual}</p>
+            ) : (
+              <label className="check">
+                <input type="checkbox" checked={manualExpiry} onChange={(e) => onManualToggle(e.target.checked)} />
+                <span>{text.manual}</span>
+              </label>
+            )}
+            {kind === 'epc' && (
+              <div className="field">
+                <label htmlFor="rating">
+                  Energy rating <span className="opt">(optional)</span>
+                </label>
+                <select id="rating" value={rating} onChange={(e) => setRating(e.target.value)}>
+                  <option value="">Not entered</option>
+                  {EPC_RATINGS.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </select>
+                {ratingBelowMinimum(rating) && (
+                  <p className="hint" style={{ color: 'var(--bad-text)' }}>
+                    A home rated F or G cannot be let without a registered exemption. The minimum is E.
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="dialog-section">
-            <h3>Certificate</h3>
+            <h3>{text.document}</h3>
             <div className="field">
               <label htmlFor="url">
                 {text.link} <span className="opt">(optional)</span>

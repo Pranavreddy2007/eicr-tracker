@@ -24,7 +24,7 @@ export async function POST() {
 
   const result = await sendPush(subs, {
     title: 'Notifications are on',
-    body: 'You will get a reminder here 60, 30 and 7 days before each certificate expires.',
+    body: 'You will get a reminder here 60, 30 and 7 days before each document expires.',
     url: '/',
     tag: 'eicr-test',
   });

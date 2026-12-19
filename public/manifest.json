@@ -2,7 +2,7 @@
   "id": "/",
   "name": "EICR Tracker",
   "short_name": "EICR",
-  "description": "Keep track of EICR and gas safety certificates across your rental properties.",
+  "description": "Keep track of EICRs, gas safety certificates, tenancy agreements and EPCs for your rental properties.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
